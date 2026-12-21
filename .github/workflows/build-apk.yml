@@ -21,8 +21,18 @@ jobs:
           echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
       - name: Build signed debug APK
-        run: bash build.sh
+        env:
+          KEY_B64: ${{ secrets.DASHA_DEBUG_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEY_B64" ]; then
+            export DASHA_KEYSTORE="$RUNNER_TEMP/dasha.keystore"
+            printf '%s' "$KEY_B64" | base64 --decode > "$DASHA_KEYSTORE"
+          fi
+          bash build.sh
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
@@ -35,4 +45,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="dasha-${GITHUB_SHA::12}"
-          gh release create "$tag" assets/Dasha.apk --title "Dasha 0.1.4 ($tag)" --notes "Automated debug build. A fresh debug signing key may prevent updating an existing installation." --latest
+          gh release create "$tag" assets/Dasha.apk --title "Dasha 0.1.6 ($tag)" --notes "Automated debug build. A fresh debug signing key may prevent updating an existing installation." --latest
