@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   apk:
@@ -29,3 +29,10 @@ jobs:
           name: dasha-apk
           path: assets/Dasha.apk
           if-no-files-found: error
+
+      - name: Publish APK for direct download
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="dasha-${GITHUB_SHA::12}"
+          gh release create "$tag" assets/Dasha.apk --title "Dasha 0.1.4 ($tag)" --notes "Automated debug build. A fresh debug signing key may prevent updating an existing installation." --latest
