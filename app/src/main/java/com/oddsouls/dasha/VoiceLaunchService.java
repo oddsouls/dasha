@@ -41,6 +41,7 @@ public final class VoiceLaunchService extends AccessibilityService {
                             mcpLog += "\n3. Интерфейс MCP подтверждает запущенный сервер (Stop Server).";
                             mcpDeadline = 0;
                             mcpLog += "\n4. Передаю управление голосовому ChatGPT.";
+                            if (voiceAlreadyActive()) { mcpLog += "\\nГолосовой экран ChatGPT уже активен; повторный запуск пропущен."; return; }
                             arm();
                             try {
                                 Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse("https://chatgpt.com/voice"));
@@ -63,6 +64,32 @@ public final class VoiceLaunchService extends AccessibilityService {
             MAIN.postDelayed(this, 350);
         }
     };
+    static boolean voiceAlreadyActive() {
+        VoiceLaunchService service = instance;
+        if (service == null) return false;
+        AccessibilityNodeInfo root = service.getRootInActiveWindow();
+        if (root == null) return false;
+        try {
+            CharSequence pkg = root.getPackageName();
+            if (!CHATGPT.contentEquals(pkg == null ? "" : pkg)) return false;
+            // If the voice-start control is absent, the foreground ChatGPT screen
+            // may already be a voice session; do not claim certainty.
+            return !service.hasVoiceStart(root);
+        } finally { root.recycle(); }
+    }
+    private boolean hasVoiceStart(AccessibilityNodeInfo node) {
+        CharSequence desc = node.getContentDescription();
+        if (desc != null && ("Start a voice conversation".contentEquals(desc)
+            || "Начать голосовой разговор".contentEquals(desc)
+            || "Начать голосовую беседу".contentEquals(desc))) return true;
+        for (int i = 0; i < node.getChildCount(); i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            if (child == null) continue;
+            try { if (hasVoiceStart(child)) return true; }
+            finally { child.recycle(); }
+        }
+        return false;
+    }
     static String mcpLog() { return mcpLog; }
     static boolean mcpBusy() { return mcpDeadline > 0; }
     static void armMcp() {
