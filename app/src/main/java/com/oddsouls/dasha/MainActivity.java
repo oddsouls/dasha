@@ -7,6 +7,9 @@ import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.Color;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.net.Uri;
 import android.os.Bundle;
 import android.view.View;
@@ -20,6 +23,7 @@ public final class MainActivity extends Activity {
     private static final String ASSIST_PROXY = "com.openai.feature.assistant.impl.AssistantProxyActivity";
     private static final String VOICE_URL = "https://chatgpt.com/voice";
     private TextView status;
+    private String launchDiagnostics = "";
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -28,15 +32,21 @@ public final class MainActivity extends Activity {
         root.setPadding(32, 48, 32, 24);
         root.setBackgroundColor(Color.WHITE);
         TextView heading = new TextView(this);
-        heading.setText("Даша 0.1.4 — прямые вызовы");
+        heading.setText("Даша 0.1.5 — диагностика запуска");
         heading.setTextSize(22);
         heading.setTextColor(Color.BLACK);
         root.addView(heading);
         status = new TextView(this);
-        status.setText("Выбери способ. Отправка запроса не подтверждает запуск голосового режима.");
+        launchDiagnostics = describeIncomingIntent(getIntent());
+        status.setText(launchDiagnostics + "\nВыбери способ. Запрос не подтверждает запуск голоса.");
         status.setTextSize(16);
         status.setTextColor(Color.DKGRAY);
         root.addView(status);
+        add(root, "Скопировать диагностику запуска", v -> {
+            ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            clipboard.setPrimaryClip(ClipData.newPlainText("Dasha launch diagnostics", launchDiagnostics));
+            status.setText("Диагностика скопирована. " + launchDiagnostics);
+        });
         add(root, "0. Автоматический запуск голоса (спец. возможности)", v -> {
             if (!VoiceLaunchService.available()) {
                 status.setText("Разреши Даша — запуск голоса в специальных возможностях. Служба нажимает только кнопку голоса ChatGPT после этой команды.");
@@ -71,6 +81,23 @@ public final class MainActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         scroll.addView(root);
         setContentView(scroll);
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        launchDiagnostics = describeIncomingIntent(intent);
+        if (status != null) status.setText(launchDiagnostics);
+    }
+
+    private String describeIncomingIntent(Intent intent) {
+        if (intent == null) return "Launch intent: null";
+        // Do not record extras, voice queries, or other potentially private assistant data.
+        String action = intent.getAction();
+        String categories = intent.getCategories() == null ? "none" : intent.getCategories().toString();
+        return "Launch action: " + (action == null ? "none" : action)
+                + "\nCategories: " + categories
+                + "\nData scheme: " + (intent.getData() == null ? "none" : intent.getData().getScheme());
     }
 
     private void add(LinearLayout root, String title, View.OnClickListener listener) {
