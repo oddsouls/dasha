@@ -37,6 +37,17 @@ public final class MainActivity extends Activity {
         status.setTextSize(16);
         status.setTextColor(Color.DKGRAY);
         root.addView(status);
+        add(root, "0. Автоматический запуск голоса (спец. возможности)", v -> {
+            if (!VoiceLaunchService.available()) {
+                status.setText("Разреши Даша — запуск голоса в специальных возможностях. Служба нажимает только кнопку голоса ChatGPT после этой команды.");
+                startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                return;
+            }
+            VoiceLaunchService.arm();
+            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(VOICE_URL));
+            i.setPackage(CHATGPT);
+            if (!launch(i, "VOICE_AUTO")) VoiceLaunchService.cancel();
+        });
         add(root, "1. Голос ChatGPT (ссылка в приложение)", v -> {
             Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(VOICE_URL));
             i.setPackage(CHATGPT);
@@ -70,25 +81,27 @@ public final class MainActivity extends Activity {
         root.addView(b);
     }
 
-    private void launch(Intent i, String name) {
+    private boolean launch(Intent i, String name) {
         try {
             ResolveInfo resolved = getPackageManager().resolveActivity(i, PackageManager.MATCH_DEFAULT_ONLY);
             if (resolved == null || resolved.activityInfo == null) {
                 status.setText(name + ": нет доступного обработчика.");
-                return;
+                return false;
             }
             ActivityInfo info = resolved.activityInfo;
             if (!info.exported || !info.enabled) {
                 status.setText(name + ": компонент недоступен для сторонних приложений: " + info.name);
-                return;
+                return false;
             }
             i.setComponent(new ComponentName(info.packageName, info.name));
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             startActivity(i);
             status.setText(name + ": запрос отправлен в " + info.name +
                     ". Запуск голосового режима не подтверждён.");
+            return true;
         } catch (Exception e) {
             status.setText(name + ": " + e.getClass().getSimpleName() + ": " + e.getMessage());
+            return false;
         }
     }
 }
