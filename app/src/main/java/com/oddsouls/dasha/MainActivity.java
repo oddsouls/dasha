@@ -1,10 +1,14 @@
 package com.oddsouls.dasha;
 
 import android.app.Activity;
+import android.content.ComponentName;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
-import android.graphics.Color;
 import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
@@ -12,7 +16,11 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 public final class MainActivity extends Activity {
+    private static final String CHATGPT = "com.openai.chatgpt";
+    private static final String ASSIST_PROXY = "com.openai.feature.assistant.impl.AssistantProxyActivity";
+    private static final String VOICE_URL = "https://chatgpt.com/voice";
     private TextView status;
+
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         LinearLayout root = new LinearLayout(this);
@@ -20,43 +28,65 @@ public final class MainActivity extends Activity {
         root.setPadding(32, 48, 32, 24);
         root.setBackgroundColor(Color.WHITE);
         TextView heading = new TextView(this);
-        heading.setText("Даша 0.1.3 — диагностика");
+        heading.setText("Даша 0.1.4 — прямые вызовы");
         heading.setTextSize(22);
         heading.setTextColor(Color.BLACK);
         root.addView(heading);
         status = new TextView(this);
-        status.setText("Приложение запустилось. Выбери проверку.");
+        status.setText("Выбери способ. Отправка запроса не подтверждает запуск голосового режима.");
         status.setTextSize(16);
         status.setTextColor(Color.DKGRAY);
         root.addView(status);
-        add(root, "1. Открыть обычный ChatGPT", new View.OnClickListener() {
-            public void onClick(View v) {
-                Intent i = getPackageManager().getLaunchIntentForPackage("com.openai.chatgpt");
-                if (i == null) { status.setText("ChatGPT не найден через PackageManager."); return; }
-                launch(i, "ChatGPT");
-            }
+        add(root, "1. Голос ChatGPT (ссылка в приложение)", v -> {
+            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(VOICE_URL));
+            i.setPackage(CHATGPT);
+            launch(i, "VOICE_LINK");
         });
-        add(root, "2. Системный ассистент", new View.OnClickListener() {
-            public void onClick(View v) { launch(new Intent(Intent.ACTION_ASSIST), "ACTION_ASSIST"); }
+        add(root, "2. ChatGPT AssistantProxy (прямой вызов)", v -> {
+            Intent i = new Intent(Intent.ACTION_ASSIST);
+            i.setComponent(new ComponentName(CHATGPT, ASSIST_PROXY));
+            launch(i, "ASSIST_PROXY");
         });
-        add(root, "3. Голосовая команда", new View.OnClickListener() {
-            public void onClick(View v) { launch(new Intent(Intent.ACTION_VOICE_COMMAND), "ACTION_VOICE_COMMAND"); }
+        add(root, "3. ChatGPT ASSIST (только пакет)", v -> {
+            Intent i = new Intent(Intent.ACTION_ASSIST);
+            i.setPackage(CHATGPT);
+            launch(i, "ASSIST_PACKAGE");
         });
-        add(root, "4. Голос через веб-ссылку", new View.OnClickListener() {
-            public void onClick(View v) { launch(new Intent(Intent.ACTION_VIEW, Uri.parse("https://chatgpt.com/voice")), "WEB"); }
+        add(root, "4. Открыть обычный ChatGPT", v -> {
+            Intent i = getPackageManager().getLaunchIntentForPackage(CHATGPT);
+            if (i == null) { status.setText("ChatGPT не найден через PackageManager."); return; }
+            launch(i, "ChatGPT");
         });
         ScrollView scroll = new ScrollView(this);
         scroll.addView(root);
         setContentView(scroll);
     }
+
     private void add(LinearLayout root, String title, View.OnClickListener listener) {
-        Button b = new Button(this); b.setText(title); b.setAllCaps(false);
-        b.setOnClickListener(listener); root.addView(b);
+        Button b = new Button(this);
+        b.setText(title);
+        b.setAllCaps(false);
+        b.setOnClickListener(listener);
+        root.addView(b);
     }
+
     private void launch(Intent i, String name) {
         try {
+            ResolveInfo resolved = getPackageManager().resolveActivity(i, PackageManager.MATCH_DEFAULT_ONLY);
+            if (resolved == null || resolved.activityInfo == null) {
+                status.setText(name + ": нет доступного обработчика.");
+                return;
+            }
+            ActivityInfo info = resolved.activityInfo;
+            if (!info.exported || !info.enabled) {
+                status.setText(name + ": компонент недоступен для сторонних приложений: " + info.name);
+                return;
+            }
+            i.setComponent(new ComponentName(info.packageName, info.name));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             startActivity(i);
-            status.setText(name + ": Android принял запрос запуска. Проверь открывшийся экран.");
+            status.setText(name + ": запрос отправлен в " + info.name +
+                    ". Запуск голосового режима не подтверждён.");
         } catch (Exception e) {
             status.setText(name + ": " + e.getClass().getSimpleName() + ": " + e.getMessage());
         }
