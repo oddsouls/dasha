@@ -1,6 +1,8 @@
 package com.oddsouls.dasha;
 
 import android.accessibilityservice.AccessibilityService;
+import android.content.Intent;
+import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -9,6 +11,10 @@ import android.view.accessibility.AccessibilityNodeInfo;
 
 public final class VoiceLaunchService extends AccessibilityService {
     private static final String CHATGPT = "com.openai.chatgpt";
+    private static final String MCP = "com.danielealbano.androidremotecontrolmcp";
+    private static long mcpDeadline;
+    private static boolean mcpClicked;
+    private static String mcpLog = "";
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static volatile VoiceLaunchService instance;
     private static volatile long deadline;
@@ -20,6 +26,120 @@ public final class VoiceLaunchService extends AccessibilityService {
         }
     };
 
+    private final Runnable mcpRetry = new Runnable() {
+        public void run() {
+            if (mcpDeadline == 0) return;
+            if (SystemClock.uptimeMillis() >= mcpDeadline) {
+                failMcp(mcpClicked ? "Не подтверждён запуск MCP: кнопка Stop Server не появилась." : "Не найдена кнопка Start Server.");
+                return;
+            }
+            AccessibilityNodeInfo root = getRootInActiveWindow();
+            if (root != null) {
+                try {
+                    if (MCP.contentEquals(root.getPackageName() == null ? "" : root.getPackageName())) {
+                        if (hasLabel(root, false)) {
+                            mcpLog += "\n3. Интерфейс MCP подтверждает запущенный сервер (Stop Server).";
+                            mcpDeadline = 0;
+                            mcpLog += "\n4. Передаю управление голосовому ChatGPT.";
+                            arm();
+                            try {
+                                Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse("https://chatgpt.com/voice"));
+                                i.setPackage(CHATGPT);
+                                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                                startActivity(i);
+                            } catch (Exception e) {
+                                cancel();
+                                failMcp("ChatGPT: " + e);
+                            }
+                            return;
+                        }
+                        if (!mcpClicked && clickStart(root)) {
+                            mcpClicked = true;
+                            mcpLog += "\n2. Нажата кнопка Start Server. Ожидаю подтверждения.";
+                        }
+                    }
+                } finally { root.recycle(); }
+            }
+            MAIN.postDelayed(this, 350);
+        }
+    };
+    static String mcpLog() { return mcpLog; }
+    static boolean mcpBusy() { return mcpDeadline > 0; }
+    static void armMcp() {
+        VoiceLaunchService service = instance;
+        if (service == null) return;
+        cancel();
+        MAIN.removeCallbacks(service.mcpRetry);
+        mcpLog = "1. Открываю Android Remote Control MCP; Shizuku не нужен.";
+        mcpClicked = false;
+        mcpDeadline = SystemClock.uptimeMillis() + 30000;
+        MAIN.postDelayed(service.mcpRetry, 350);
+    }
+    static void cancelMcp() {
+        mcpDeadline = 0;
+        if (instance != null) MAIN.removeCallbacks(instance.mcpRetry);
+    }
+    private void failMcp(String reason) {
+        cancelMcp();
+        mcpLog += "\nОШИБКА: " + reason;
+        // Return only from the two apps the user explicitly asked this service to control.
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        boolean ownFlow = false;
+        if (root != null) {
+            try {
+                CharSequence pkg = root.getPackageName();
+                ownFlow = MCP.contentEquals(pkg == null ? "" : pkg) || "com.oddsouls.dasha".contentEquals(pkg == null ? "" : pkg);
+            } finally { root.recycle(); }
+        }
+        if (ownFlow) {
+            Intent i = new Intent(this, MainActivity.class);
+            i.setAction("com.oddsouls.dasha.SHOW_MCP_RESULT");
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            try { startActivity(i); } catch (Exception ignored) {}
+        }
+    }
+    private boolean matches(AccessibilityNodeInfo node, boolean start) {
+        return node.isVisibleToUser() && (matchesText(node.getText(), start) || matchesText(node.getContentDescription(), start));
+    }
+    private boolean matchesText(CharSequence value, boolean start) {
+        if (value == null) return false;
+        String t = value.toString().trim().toLowerCase(java.util.Locale.ROOT);
+        return start ? t.equals("start server") || t.equals("start mcp server") || t.equals("запустить сервер")
+            : t.equals("stop server") || t.equals("stop mcp server") || t.equals("остановить сервер");
+    }
+    private boolean hasLabel(AccessibilityNodeInfo node, boolean start) {
+        if (matches(node, start)) return true;
+        for (int j = 0; j < node.getChildCount(); j++) {
+            AccessibilityNodeInfo child = node.getChild(j);
+            if (child == null) continue;
+            try { if (hasLabel(child, start)) return true; } finally { child.recycle(); }
+        }
+        return false;
+    }
+    private boolean clickStart(AccessibilityNodeInfo node) {
+        if (matches(node, true)) {
+            AccessibilityNodeInfo candidate = AccessibilityNodeInfo.obtain(node);
+            for (int depth = 0; candidate != null && depth < 5; depth++) {
+                if (candidate.isClickable() && candidate.isEnabled() && candidate.isVisibleToUser()
+                    && MCP.contentEquals(candidate.getPackageName() == null ? "" : candidate.getPackageName())
+                    && !hasLabel(candidate, false)) {
+                    boolean clicked = candidate.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+                    candidate.recycle();
+                    return clicked;
+                }
+                AccessibilityNodeInfo parent = candidate.getParent();
+                candidate.recycle();
+                candidate = parent;
+            }
+            if (candidate != null) candidate.recycle();
+        }
+        for (int j = 0; j < node.getChildCount(); j++) {
+            AccessibilityNodeInfo child = node.getChild(j);
+            if (child == null) continue;
+            try { if (clickStart(child)) return true; } finally { child.recycle(); }
+        }
+        return false;
+    }
     static boolean available() { return instance != null; }
     static void arm() {
         VoiceLaunchService service = instance;
@@ -40,8 +160,8 @@ public final class VoiceLaunchService extends AccessibilityService {
             MAIN.postDelayed(retry, 150);
         }
     }
-    @Override public void onInterrupt() { cancel(); }
-    @Override public void onDestroy() { cancel(); instance = null; super.onDestroy(); }
+    @Override public void onInterrupt() { cancel(); cancelMcp(); }
+    @Override public void onDestroy() { cancel(); cancelMcp(); instance = null; super.onDestroy(); }
 
     private boolean attempt() {
         AccessibilityNodeInfo root = getRootInActiveWindow();
