@@ -14,7 +14,7 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/classes" "$work/dex" assets
 "$tools/aapt2" compile --dir app/src/main/res -o "$work/resources.zip"
-"$tools/aapt2" link -I "$jarfile" --manifest app/src/main/AndroidManifest.xml --min-sdk-version 23 --target-sdk-version "$api" --version-code 3 --version-name 0.1.2 -o "$work/base.apk" "$work/resources.zip"
+"$tools/aapt2" link -I "$jarfile" --manifest app/src/main/AndroidManifest.xml --min-sdk-version 23 --target-sdk-version "$api" --version-code 4 --version-name 0.1.3 -o "$work/base.apk" "$work/resources.zip"
 javac -source 8 -target 8 -bootclasspath "$jarfile" -d "$work/classes" app/src/main/java/com/oddsouls/dasha/MainActivity.java
 jar cf "$work/classes.jar" -C "$work/classes" .
 "$tools/d8" --min-api 23 --lib "$jarfile" --output "$work/dex" "$work/classes.jar"
