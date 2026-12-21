@@ -24,6 +24,8 @@ public final class MainActivity extends Activity {
     private static final String VOICE_URL = "https://chatgpt.com/voice";
     private TextView status;
     private String launchDiagnostics = "";
+    private McpStarter mcpStarter;
+    private boolean starting, pendingVoice;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -32,7 +34,7 @@ public final class MainActivity extends Activity {
         root.setPadding(32, 48, 32, 24);
         root.setBackgroundColor(Color.WHITE);
         TextView heading = new TextView(this);
-        heading.setText("Даша 0.1.5 — диагностика запуска");
+        heading.setText("Даша 0.1.6 — запуск MCP и голоса");
         heading.setTextSize(22);
         heading.setTextColor(Color.BLACK);
         root.addView(heading);
@@ -44,20 +46,10 @@ public final class MainActivity extends Activity {
         root.addView(status);
         add(root, "Скопировать диагностику запуска", v -> {
             ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-            clipboard.setPrimaryClip(ClipData.newPlainText("Dasha launch diagnostics", launchDiagnostics));
-            status.setText("Диагностика скопирована. " + launchDiagnostics);
+            clipboard.setPrimaryClip(ClipData.newPlainText("Dasha launch diagnostics", status.getText()));
         });
-        add(root, "0. Автоматический запуск голоса (спец. возможности)", v -> {
-            if (!VoiceLaunchService.available()) {
-                status.setText("Разреши Даша — запуск голоса в специальных возможностях. Служба нажимает только кнопку голоса ChatGPT после этой команды.");
-                startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS));
-                return;
-            }
-            VoiceLaunchService.arm();
-            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(VOICE_URL));
-            i.setPackage(CHATGPT);
-            if (!launch(i, "VOICE_AUTO")) VoiceLaunchService.cancel();
-        });
+        add(root, "Запустить MCP и голос", v -> startBoth());
+        add(root, "0. Только голос (проверенный запуск)", v -> launchVoice());
         add(root, "1. Голос ChatGPT (ссылка в приложение)", v -> {
             Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(VOICE_URL));
             i.setPackage(CHATGPT);
@@ -81,13 +73,77 @@ public final class MainActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         scroll.addView(root);
         setContentView(scroll);
+        if (state == null) root.post(this::startBoth);
+    }
+
+    private void appendLog(String line) {
+        status.append("\n" + line);
+    }
+
+    private void startBoth() {
+        if (starting || pendingVoice) return;
+        status.setText(launchDiagnostics + "\nНачинаю запуск MCP и голоса.");
+        if (!VoiceLaunchService.available()) {
+            appendLog("ОШИБКА: служба Даша — запуск голоса выключена. Включи её в специальных возможностях и повтори запуск.");
+            startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS));
+            return;
+        }
+        starting = true;
+        try {
+            mcpStarter = new McpStarter(this, new McpStarter.Callback() {
+                public void log(String message) { appendLog(message); }
+                public void finished(boolean ok) {
+                    starting = false;
+                    if (!ok) {
+                        appendLog("Запуск остановлен. Повтори попытку или выбери кнопку 0 (только голос).");
+                        return;
+                    }
+                    appendLog("6. MCP локально доступен. Запуск голосового ChatGPT.");
+                    pendingVoice = true;
+                    maybeLaunchVoice();
+                }
+            });
+            mcpStarter.start();
+        } catch (Exception e) {
+            starting = false;
+            appendLog("ОШИБКА: " + e);
+        }
+    }
+
+    @Override public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) maybeLaunchVoice();
+    }
+
+    private void maybeLaunchVoice() {
+        if (pendingVoice && hasWindowFocus() && !isFinishing()) {
+            pendingVoice = false;
+            launchVoice();
+        }
+    }
+
+    private void launchVoice() {
+        if (!VoiceLaunchService.available()) {
+            appendLog("Разреши Даша — запуск голоса в специальных возможностях.");
+            startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS));
+            return;
+        }
+        VoiceLaunchService.arm();
+        Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(VOICE_URL));
+        i.setPackage(CHATGPT);
+        if (!launch(i, "VOICE_AUTO")) VoiceLaunchService.cancel();
+    }
+
+    @Override protected void onDestroy() {
+        if (mcpStarter != null) mcpStarter.cancel();
+        super.onDestroy();
     }
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
         launchDiagnostics = describeIncomingIntent(intent);
-        if (status != null) status.setText(launchDiagnostics);
+        if (status != null && !starting) startBoth();
     }
 
     private String describeIncomingIntent(Intent intent) {
@@ -112,7 +168,7 @@ public final class MainActivity extends Activity {
         try {
             ResolveInfo resolved = getPackageManager().resolveActivity(i, PackageManager.MATCH_DEFAULT_ONLY);
             if (resolved == null || resolved.activityInfo == null) {
-                status.setText(name + ": нет доступного обработчика.");
+                appendLog(name + ": нет доступного обработчика.");
                 return false;
             }
             ActivityInfo info = resolved.activityInfo;
