@@ -34,7 +34,7 @@ public final class MainActivity extends Activity {
         root.setPadding(32, 48, 32, 24);
         root.setBackgroundColor(Color.WHITE);
         TextView heading = new TextView(this);
-        heading.setText("Даша 0.1.7 — запуск MCP и голоса");
+        heading.setText("Даша 0.1.8 — запуск MCP и голоса");
         heading.setTextSize(22);
         heading.setTextColor(Color.BLACK);
         root.addView(heading);
@@ -89,6 +89,7 @@ public final class MainActivity extends Activity {
             startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS));
             return;
         }
+        if (VoiceLaunchService.voiceAlreadyActive()) { appendLog("Голосовой экран ChatGPT уже открыт."); moveTaskToBack(true); return; }
         Intent i = getPackageManager().getLaunchIntentForPackage("com.danielealbano.androidremotecontrolmcp");
         if (i == null) { appendLog("ОШИБКА: приложение MCP не найдено."); return; }
         VoiceLaunchService.armMcp();
