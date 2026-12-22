@@ -46,7 +46,7 @@ public final class MainActivity extends Activity {
         root.setPadding(32, 48, 32, 24);
         root.setBackgroundColor(Color.WHITE);
         TextView heading = new TextView(this);
-        heading.setText("Даша 0.1.9 — запуск MCP и голоса");
+        heading.setText("Даша 0.1.11 — запуск MCP и голоса");
         heading.setTextSize(22);
         heading.setTextColor(Color.BLACK);
         root.addView(heading);
@@ -61,6 +61,30 @@ public final class MainActivity extends Activity {
             clipboard.setPrimaryClip(ClipData.newPlainText("Dasha launch diagnostics", status.getText()));
         });
         add(root, "Запустить MCP и голос", v -> startBoth());
+        add(root, "Карманный режим (30 минут)", v -> {
+            if (!ResidentService.supportsPocket(this)) {
+                appendLog("Датчик приближения не поддерживает отключение дисплея.");
+                return;
+            }
+            if (getSystemService(android.app.KeyguardManager.class).isKeyguardLocked()) {
+                appendLog("Сначала разблокируй телефон обычным способом.");
+                return;
+            }
+            if (ResidentService.startPocket(this)) {
+                appendLog("Запрос карманного режима отправлен. Закрой датчик приближения, чтобы погасить дисплей; открой, чтобы вернуть изображение. Проверяем MCP и Жанну отдельно. Автоотключение через 30 минут.");
+                new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() ->
+                    appendLog(ResidentService.isPocketActive() ? "Карманный режим включён." : "Карманный режим не активирован."), 500);
+            } else appendLog("Не удалось запустить карманный режим.");
+        });
+        add(root, "Выключить карманный режим", v -> {
+            if (ResidentService.stopPocket(this)) appendLog("Запрос отключения отправлен.");
+            else appendLog("Не удалось отправить запрос отключения.");
+        });
+        add(root, "Открыть Жанну (Gemini)", v -> {
+            Intent i = getPackageManager().getLaunchIntentForPackage("com.google.android.apps.bard");
+            if (i == null) { appendLog("Приложение Gemini не найдено."); return; }
+            launch(i, "GEMINI");
+        });
         add(root, "7. Ярлык Voice (LauncherApps, эксперимент)", v -> launchVoiceShortcut());
         add(root, "0. Только голос (проверенный запуск)", v -> launchVoice());
         add(root, "1. Голос ChatGPT (ссылка в приложение)", v -> {
