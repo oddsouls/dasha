@@ -14,15 +14,19 @@ public final class VoiceLaunchService extends AccessibilityService {
     private static final String MCP = "com.danielealbano.androidremotecontrolmcp";
     private static long mcpDeadline;
     private static boolean mcpClicked;
+    private static int mcpAttempts;
+    private static int voiceAttempts;
+    private static boolean mcpVerified;
     private static String mcpLog = "";
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static volatile VoiceLaunchService instance;
     private static volatile long deadline;
     private final Runnable retry = new Runnable() {
         public void run() {
-            if (SystemClock.uptimeMillis() >= deadline) { deadline = 0; return; }
-            if (attempt()) { deadline = 0; return; }
-            MAIN.postDelayed(this, 250);
+            if (voiceAlreadyActive()) { deadline = 0; mcpLog += "\nVoice mode confirmed."; return; }
+            if (SystemClock.uptimeMillis() >= deadline || voiceAttempts >= 5) { deadline = 0; mcpLog += "\nERROR: voice mode not confirmed after five attempts."; return; }
+            if (attempt()) { voiceAttempts++; mcpLog += "\nVoice activation requested (" + voiceAttempts + "/5)."; }
+            MAIN.postDelayed(this, 600);
         }
     };
 
@@ -32,11 +36,17 @@ public final class VoiceLaunchService extends AccessibilityService {
         public void run() {
             if (mcpDeadline == 0) return;
             if (mcpClicked) {
-                handoffVoice("MCP start request dispatched; server readiness will not block voice.");
+                AccessibilityNodeInfo check = getRootInActiveWindow();
+                if (check != null) {
+                    try { if (MCP.contentEquals(String.valueOf(check.getPackageName())) && hasLabel(check, false)) { mcpVerified = true; handoffVoice("MCP running confirmed by Stop Server control."); return; } }
+                    finally { check.recycle(); }
+                }
+                if (SystemClock.uptimeMillis() >= mcpDeadline) { mcpClicked = false; mcpDeadline = SystemClock.uptimeMillis() + 4000; mcpLog += "\nMCP confirmation timeout; retrying."; }
+                MAIN.postDelayed(this, 600);
                 return;
             }
             if (SystemClock.uptimeMillis() >= mcpDeadline) {
-                handoffVoice("MCP start not confirmed; continuing with voice independently.");
+                failMcp("MCP did not start after " + mcpAttempts + " attempts.");
                 return;
             }
             AccessibilityNodeInfo root = getRootInActiveWindow();
@@ -44,10 +54,13 @@ public final class VoiceLaunchService extends AccessibilityService {
                 try {
                     if (MCP.contentEquals(root.getPackageName() == null ? "" : root.getPackageName())) {
                         if (hasLabel(root, false)) {
+                            mcpVerified = true;
                             handoffVoice("MCP already running (Stop Server visible).");
                             return;
                         }
+                        if (mcpAttempts >= 5) { failMcp("MCP start failed after five attempts."); return; }
                         if (clickStart(root)) {
+                            mcpAttempts++;
                             mcpClicked = true;
                             mcpLog += "\nStart Server clicked. Voice handoff scheduled.";
                             // Give AAR's activity a brief chance to start its service,
@@ -65,6 +78,7 @@ public final class VoiceLaunchService extends AccessibilityService {
     private void handoffVoice(String reason) {
         cancelMcp();
         mcpLog += "\n" + reason;
+        if (!mcpVerified) { failMcp("MCP not confirmed; voice launch blocked."); return; }
         if (voiceAlreadyActive()) {
             mcpLog += "\nVoice conversation already visible.";
             return;
@@ -129,6 +143,9 @@ public final class VoiceLaunchService extends AccessibilityService {
         MAIN.removeCallbacks(service.mcpRetry);
         mcpLog = "1. Открываю Android Remote Control MCP; Shizuku не нужен.";
         mcpClicked = false;
+        mcpVerified = false;
+        mcpAttempts = 0;
+        voiceAttempts = 0;
         mcpDeadline = SystemClock.uptimeMillis() + 8000;
         MAIN.postDelayed(service.mcpRetry, 250);
     }
@@ -201,7 +218,8 @@ public final class VoiceLaunchService extends AccessibilityService {
     static void arm() {
         VoiceLaunchService service = instance;
         if (service == null) return;
-        deadline = SystemClock.uptimeMillis() + 12000;
+        voiceAttempts = 0;
+        deadline = SystemClock.uptimeMillis() + 15000;
         MAIN.removeCallbacks(service.retry);
         MAIN.postDelayed(service.retry, 250);
     }
