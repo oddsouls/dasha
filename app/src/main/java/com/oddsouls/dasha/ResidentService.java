@@ -1,5 +1,6 @@
 package com.oddsouls.dasha;
 
+import android.app.KeyguardManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -7,13 +8,33 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
-import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
+import android.os.PowerManager;
 
 public final class ResidentService extends Service {
     private static final String CHANNEL = "dasha_resident_v2";
-    public static boolean start(Context context) {
+    private static final String START_POCKET = "com.oddsouls.dasha.START_POCKET";
+    private static final String STOP_POCKET = "com.oddsouls.dasha.STOP_POCKET";
+    private static final long SESSION_MS = 30 * 60 * 1000L;
+    private static volatile boolean pocketActive;
+    private PowerManager.WakeLock cpuLock;
+    private PowerManager.WakeLock proximityLock;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable expire = () -> stopPocketMode();
+    
+    public static boolean start(Context context) { return dispatch(context, null); }
+    public static boolean startPocket(Context context) { return dispatch(context, START_POCKET); }
+    public static boolean stopPocket(Context context) { return dispatch(context, STOP_POCKET); }
+    public static boolean isPocketActive() { return pocketActive; }
+    public static boolean supportsPocket(Context context) {
+        PowerManager pm = context.getSystemService(PowerManager.class);
+        return pm != null && pm.isWakeLockLevelSupported(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK);
+    }
+    private static boolean dispatch(Context context, String action) {
         Intent intent = new Intent(context, ResidentService.class);
+        intent.setAction(action);
         try { context.startForegroundService(intent); return true; }
         catch (Exception error) { android.util.Log.e("DashaResident", "Unable to start foreground service", error); return false; }
     }
@@ -21,19 +42,75 @@ public final class ResidentService extends Service {
         super.onCreate();
         NotificationManager nm = getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Даша работает", NotificationManager.IMPORTANCE_LOW));
+        startForeground(10, notification());
+    }
+    private Notification notification() {
         Intent open = new Intent(this, MainActivity.class);
         open.setAction("com.oddsouls.dasha.SHOW_MENU");
         open.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent pending = PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        Notification n = new Notification.Builder(this, CHANNEL)
+        Notification.Builder builder = new Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_dasha_notification)
             .setContentTitle("Даша")
-            .setContentText("Фоновая служба · открыть меню")
+            .setContentText(pocketActive ? "Карманный режим · до 30 минут · остановить в меню" : "Фоновая служба · открыть меню")
             .setContentIntent(pending)
             .setOnlyAlertOnce(true)
-            .setOngoing(true).build();
-        startForeground(10, n);
+            .setOngoing(true);
+        if (pocketActive) {
+            Intent stop = new Intent(this, ResidentService.class).setAction(STOP_POCKET);
+            PendingIntent stopPending = PendingIntent.getService(this, 1, stop, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            builder.addAction(new Notification.Action.Builder(null, "Выключить режим", stopPending).build());
+        }
+        return builder.build();
     }
-    @Override public int onStartCommand(Intent intent, int flags, int startId) { return START_STICKY; }
+    private void refreshNotification() {
+        getSystemService(NotificationManager.class).notify(10, notification());
+    }
+    private void startPocketMode() {
+        KeyguardManager keyguard = getSystemService(KeyguardManager.class);
+        PowerManager pm = getSystemService(PowerManager.class);
+        // Only start in an already unlocked user session; never dismiss the keyguard.
+        if (keyguard == null || keyguard.isKeyguardLocked() || !supportsPocket(this)) {
+            android.util.Log.w("DashaResident", "Pocket mode requires an unlocked device and supported proximity wake lock");
+            return;
+        }
+        releaseLocks();
+        try {
+            cpuLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Dasha:PocketCpu");
+            proximityLock = pm.newWakeLock(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK, "Dasha:PocketDisplay");
+            cpuLock.setReferenceCounted(false);
+            proximityLock.setReferenceCounted(false);
+            cpuLock.acquire(SESSION_MS);
+            proximityLock.acquire(SESSION_MS);
+            pocketActive = true;
+            handler.postDelayed(expire, SESSION_MS);
+        } catch (RuntimeException error) {
+            releaseLocks();
+            android.util.Log.e("DashaResident", "Pocket mode unavailable", error);
+        }
+        refreshNotification();
+    }
+    private void releaseLocks() {
+        handler.removeCallbacks(expire);
+        pocketActive = false;
+        if (proximityLock != null && proximityLock.isHeld()) proximityLock.release();
+        if (cpuLock != null && cpuLock.isHeld()) cpuLock.release();
+        proximityLock = null;
+        cpuLock = null;
+    }
+    private void stopPocketMode() {
+        releaseLocks();
+        refreshNotification();
+    }
+    @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        String action = intent == null ? null : intent.getAction();
+        if (START_POCKET.equals(action)) startPocketMode();
+        else if (STOP_POCKET.equals(action)) stopPocketMode();
+        return START_STICKY;
+    }
+    @Override public void onDestroy() {
+        releaseLocks();
+        super.onDestroy();
+    }
     @Override public IBinder onBind(Intent intent) { return null; }
 }
