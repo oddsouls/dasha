@@ -46,7 +46,7 @@ public final class MainActivity extends Activity {
         root.setPadding(32, 48, 32, 24);
         root.setBackgroundColor(Color.WHITE);
         TextView heading = new TextView(this);
-        heading.setText("Даша 0.1.11 — запуск MCP и голоса");
+        heading.setText("Даша 0.1.12 — запуск MCP и голоса");
         heading.setTextSize(22);
         heading.setTextColor(Color.BLACK);
         root.addView(heading);
@@ -61,7 +61,20 @@ public final class MainActivity extends Activity {
             clipboard.setPrimaryClip(ClipData.newPlainText("Dasha launch diagnostics", status.getText()));
         });
         add(root, "Запустить MCP и голос", v -> startBoth());
-        add(root, "Карманный режим (30 минут)", v -> {
+        final int[] pocketDurations = {0, 15, 30, 60, 120, 240};
+        final String[] pocketLabels = {"Бессрочно", "15 минут", "30 минут", "1 час", "2 часа", "4 часа"};
+        TextView pocketLabel = new TextView(this);
+        pocketLabel.setText("Продолжительность карманного режима:");
+        root.addView(pocketLabel);
+        android.widget.Spinner pocketDuration = new android.widget.Spinner(this);
+        android.widget.ArrayAdapter<String> pocketAdapter = new android.widget.ArrayAdapter<>(
+                this, android.R.layout.simple_spinner_item, pocketLabels);
+        pocketAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        pocketDuration.setAdapter(pocketAdapter);
+        int savedDuration = getPreferences(MODE_PRIVATE).getInt("pocketDurationIndex", 0);
+        pocketDuration.setSelection(savedDuration >= 0 && savedDuration < pocketDurations.length ? savedDuration : 0);
+        root.addView(pocketDuration);
+        add(root, "Включить карманный режим", v -> {
             if (!ResidentService.supportsPocket(this)) {
                 appendLog("Датчик приближения не поддерживает отключение дисплея.");
                 return;
@@ -70,8 +83,12 @@ public final class MainActivity extends Activity {
                 appendLog("Сначала разблокируй телефон обычным способом.");
                 return;
             }
-            if (ResidentService.startPocket(this)) {
-                appendLog("Запрос карманного режима отправлен. Закрой датчик приближения, чтобы погасить дисплей; открой, чтобы вернуть изображение. Проверяем MCP и Жанну отдельно. Автоотключение через 30 минут.");
+            int index = pocketDuration.getSelectedItemPosition();
+            if (index < 0 || index >= pocketDurations.length) index = 0;
+            int minutes = pocketDurations[index];
+            getPreferences(MODE_PRIVATE).edit().putInt("pocketDurationIndex", index).apply();
+            if (ResidentService.startPocket(this, minutes)) {
+                appendLog("Запрос карманного режима отправлен. Закрой датчик приближения, чтобы погасить дисплей; открой, чтобы вернуть изображение. Проверяем MCP и Жанну отдельно. " + (minutes == 0 ? "Бессрочно, пока не отключишь. Расход батареи повышен." : "Автоотключение через " + minutes + " мин."));
                 new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() ->
                     appendLog(ResidentService.isPocketActive() ? "Карманный режим включён." : "Карманный режим не активирован."), 500);
             } else appendLog("Не удалось запустить карманный режим.");
