@@ -7,8 +7,11 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
+import android.content.BroadcastReceiver;
+import android.content.IntentFilter;
 import android.content.Intent;
 import android.os.Handler;
+import android.os.Build;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
@@ -22,6 +25,16 @@ public final class ResidentService extends Service {
     private static volatile boolean pocketActive;
     private PowerManager.WakeLock cpuLock;
     private PowerManager.WakeLock proximityLock;
+    private PowerManager.WakeLock displayAwakeLock;
+    private boolean screenReceiverRegistered;
+    private final BroadcastReceiver screenReceiver = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            PowerManager pm = getSystemService(PowerManager.class);
+            // Proximity blanking normally leaves Android interactive; actual sleep does not.
+            if (pocketActive && Intent.ACTION_SCREEN_OFF.equals(intent.getAction())
+                    && pm != null && !pm.isInteractive()) stopPocketMode();
+        }
+    };
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable expire = () -> stopPocketMode();
     
@@ -51,6 +64,10 @@ public final class ResidentService extends Service {
         NotificationManager nm = getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Даша работает", NotificationManager.IMPORTANCE_LOW));
         startForeground(10, notification());
+        IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_OFF);
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(screenReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+        else registerReceiver(screenReceiver, filter);
+        screenReceiverRegistered = true;
     }
     private Notification notification() {
         Intent open = new Intent(this, MainActivity.class);
@@ -86,16 +103,22 @@ public final class ResidentService extends Service {
         releaseLocks();
         try {
             cpuLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Dasha:PocketCpu");
+            // Keep the unlocked session awake when the proximity sensor is clear.
+            // The proximity lock should still blank the panel when covered (verify on Vivo).
+            displayAwakeLock = pm.newWakeLock(PowerManager.SCREEN_DIM_WAKE_LOCK, "Dasha:PocketInteractive");
+            displayAwakeLock.setReferenceCounted(false);
             proximityLock = pm.newWakeLock(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK, "Dasha:PocketDisplay");
             cpuLock.setReferenceCounted(false);
             proximityLock.setReferenceCounted(false);
             sessionMinutes = minutes;
             if (minutes == 0) {
                 cpuLock.acquire();
+                displayAwakeLock.acquire();
                 proximityLock.acquire();
             } else {
                 long durationMs = minutes * 60_000L;
                 cpuLock.acquire(durationMs);
+                displayAwakeLock.acquire(durationMs);
                 proximityLock.acquire(durationMs);
                 handler.postDelayed(expire, durationMs);
             }
@@ -109,8 +132,10 @@ public final class ResidentService extends Service {
     private void releaseLocks() {
         handler.removeCallbacks(expire);
         pocketActive = false;
+        if (displayAwakeLock != null && displayAwakeLock.isHeld()) displayAwakeLock.release();
         if (proximityLock != null && proximityLock.isHeld()) proximityLock.release();
         if (cpuLock != null && cpuLock.isHeld()) cpuLock.release();
+        displayAwakeLock = null;
         proximityLock = null;
         cpuLock = null;
     }
@@ -126,6 +151,10 @@ public final class ResidentService extends Service {
     }
     @Override public void onDestroy() {
         releaseLocks();
+        if (screenReceiverRegistered) {
+            unregisterReceiver(screenReceiver);
+            screenReceiverRegistered = false;
+        }
         super.onDestroy();
     }
     @Override public IBinder onBind(Intent intent) { return null; }
