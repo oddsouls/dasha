@@ -2,6 +2,8 @@ name: Build Dasha APK
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - diagnostics/ubuntu-last-run.txt
   workflow_dispatch:
 
 permissions:
