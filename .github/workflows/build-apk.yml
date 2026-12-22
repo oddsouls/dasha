@@ -24,15 +24,31 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Build signed debug APK
+      - name: Build and verify APK with persistent signing key
         env:
           KEY_B64: ${{ secrets.DASHA_DEBUG_KEYSTORE_B64 }}
+          DASHA_KEYSTORE_PASSWORD: ${{ secrets.DASHA_KEYSTORE_PASSWORD }}
+          DASHA_KEY_ALIAS: ${{ secrets.DASHA_KEY_ALIAS }}
+          DASHA_KEY_PASSWORD: ${{ secrets.DASHA_KEY_PASSWORD }}
+          EXPECTED_SIGNER: ${{ secrets.DASHA_SIGNER_SHA256 }}
         run: |
-          if [ -n "$KEY_B64" ]; then
-            export DASHA_KEYSTORE="$RUNNER_TEMP/dasha.keystore"
-            printf '%s' "$KEY_B64" | base64 --decode > "$DASHA_KEYSTORE"
+          set -euo pipefail
+          if [ -z "$KEY_B64" ] || [ -z "$DASHA_KEYSTORE_PASSWORD" ] || [ -z "$DASHA_KEY_ALIAS" ] || [ -z "$DASHA_KEY_PASSWORD" ] || [ -z "$EXPECTED_SIGNER" ]; then
+            echo "::error::Persistent signing key or expected certificate fingerprint missing. Refusing to publish an incompatible APK."
+            exit 1
           fi
+          umask 077
+          export DASHA_KEYSTORE="$RUNNER_TEMP/dasha.keystore"
+          trap 'rm -f -- "$DASHA_KEYSTORE"' EXIT
+          printf '%s' "$KEY_B64" | base64 --decode > "$DASHA_KEYSTORE"
           bash build.sh
+          report="$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs assets/Dasha.apk)"
+          actual="$(printf '%s\n' "$report" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr -d '[:space:]:' | tr '[:upper:]' '[:lower:]')"
+          expected="$(printf '%s' "$EXPECTED_SIGNER" | tr -d '[:space:]:' | tr '[:upper:]' '[:lower:]')"
+          if ! [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || [ "$actual" != "$expected" ]; then
+            echo "::error::APK signing certificate differs from the configured expected certificate. Refusing publication."
+            exit 1
+          fi
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
@@ -45,4 +61,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="dasha-${GITHUB_SHA::12}"
-          gh release create "$tag" assets/Dasha.apk --title "Dasha 0.1.8 ($tag)" --notes "Automated debug build. A fresh debug signing key may prevent updating an existing installation." --latest
+          version="$(sed -n "s/.*versionName '\([^']*\)'.*/\1/p" app/build.gradle)"
+          gh release create "$tag" assets/Dasha.apk --title "Dasha $version ($tag)" --notes "APK signed with the configured persistent key and verified against the expected certificate fingerprint." --latest

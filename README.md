@@ -8,7 +8,15 @@ Android launcher for ChatGPT voice and Android Remote Control MCP (AAR).
 
 ## Build and publish
 
-Run `bash build.sh` with JDK 17+ and Android SDK platform 35 plus build-tools installed. Preserve the existing Dasha signing key to update the installed app. The signed debug APK is written to `assets/Dasha.apk`. Publish only after build and signature verification, using `git add assets/Dasha.apk && git commit -m 'Build Dasha APK' && git push`.
+Run `bash build.sh` with JDK 17+ and Android SDK platform 35 plus build-tools installed. The APK is written to `assets/Dasha.apk`. Local debug builds without a configured key are development-only and must not be published as updates.
+
+For updates, recover the original signing keystore and check its certificate SHA-256 against the old APK using `apksigner verify --print-certs old.apk`. The private key cannot be recovered from the APK itself. Store the key securely with a backup; never commit the keystore or passwords. Configure the repository's Actions secrets:
+
+- `DASHA_DEBUG_KEYSTORE_B64`: base64 of the original keystore.
+- `DASHA_KEYSTORE_PASSWORD`, `DASHA_KEY_ALIAS`, `DASHA_KEY_PASSWORD`: matching credentials.
+- `DASHA_SIGNER_SHA256`: certificate SHA-256 fingerprint expected on the installed APK.
+
+CI refuses to publish if any secret is missing or the actual APK signer differs from the expected fingerprint. If the original private key cannot be recovered, arrange an authorized one-time migration (export data if needed, uninstall old app, install with a new persistent key) and use that key for future updates. Do not silently uninstall or alter the application ID. Use the version-specific release APK link, not the stale branch asset.
 
 ## Device test
 

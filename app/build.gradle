@@ -14,9 +14,9 @@ android {
             def key = System.getenv('DASHA_KEYSTORE')
             if (key) {
                 storeFile file(key)
-                storePassword 'android'
-                keyAlias 'androiddebugkey'
-                keyPassword 'android'
+                storePassword (System.getenv('DASHA_KEYSTORE_PASSWORD') ?: 'android')
+                keyAlias (System.getenv('DASHA_KEY_ALIAS') ?: 'androiddebugkey')
+                keyPassword (System.getenv('DASHA_KEY_PASSWORD') ?: 'android')
             }
         }
     }
