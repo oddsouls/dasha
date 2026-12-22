@@ -11,23 +11,26 @@ import android.os.Build;
 import android.os.IBinder;
 
 public final class ResidentService extends Service {
-    private static final String CHANNEL = "dasha_resident";
-    public static void start(Context context) {
+    private static final String CHANNEL = "dasha_resident_v2";
+    public static boolean start(Context context) {
         Intent intent = new Intent(context, ResidentService.class);
-        try { context.startForegroundService(intent); }
-        catch (Exception ignored) { }
+        try { context.startForegroundService(intent); return true; }
+        catch (Exception error) { android.util.Log.e("DashaResident", "Unable to start foreground service", error); return false; }
     }
     @Override public void onCreate() {
         super.onCreate();
         NotificationManager nm = getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Даша работает", NotificationManager.IMPORTANCE_LOW));
         Intent open = new Intent(this, MainActivity.class);
+        open.setAction("com.oddsouls.dasha.SHOW_MENU");
+        open.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent pending = PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         Notification n = new Notification.Builder(this, CHANNEL)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setSmallIcon(R.drawable.ic_dasha_notification)
             .setContentTitle("Даша")
-            .setContentText("Фоновая служба готова")
+            .setContentText("Фоновая служба · открыть меню")
             .setContentIntent(pending)
+            .setOnlyAlertOnce(true)
             .setOngoing(true).build();
         startForeground(10, n);
     }

@@ -1,15 +1,15 @@
-# Dasha
+# Dasha (女助手)
 
-Minimal Android launcher that hands off directly to the official ChatGPT app's voice-mode link. No account credentials, network permissions, microphone access, or background services of its own.
+Android launcher for ChatGPT voice and Android Remote Control MCP (AAR).
+
+- One tap requests notification permission when needed, starts Dasha's resident foreground service, then opens MCP. Once its Start Server action is dispatched, the launcher schedules the ChatGPT voice handoff without waiting for server/tunnel readiness. If MCP is already running, it hands off immediately. If MCP is unavailable, voice still has an independent fallback. Android allows only one visible foreground app, so the two UI actions must be ordered; the server and ChatGPT voice session are separate processes.
+- The accessibility service remains required for the proven voice button interaction. Tapping the ongoing Dasha notification opens the diagnostic menu without automatically relaunching the two apps.
+- Experimental button 7 tests LauncherApps voice shortcuts only if Android grants shortcut-host permission. It does not change the default launcher or assistant.
 
 ## Build and publish
 
-Run `bash build.sh` with JDK 17+ and Android SDK platform 34 or 35 plus build-tools installed. The resulting signed debug APK is written to `assets/Dasha.apk`. To publish it, run `git add assets/Dasha.apk && git commit -m 'Build Dasha APK' && git push`.
-
-The voice launch must be verified on the Vivo X300 after the current voice conversation ends. The link is a compatibility entry point, not a guarantee of future ChatGPT behavior.
+Run `bash build.sh` with JDK 17+ and Android SDK platform 35 plus build-tools installed. Preserve the existing Dasha signing key to update the installed app. The signed debug APK is written to `assets/Dasha.apk`. Publish only after build and signature verification, using `git add assets/Dasha.apk && git commit -m 'Build Dasha APK' && git push`.
 
 ## Device test
 
-Install `assets/Dasha.apk`, finish any active ChatGPT voice session, then launch Даша. Verify that audio starts without tapping the ChatGPT voice control. If successful, configure BlueAI to launch Даша (`com.oddsouls.dasha`).
-
-The app has an original illustrated launcher icon and Russian label Даша. It does not start AAR; AAR must be separately running if phone control is desired.
+Install the newly built APK on Vivo X300, enable Dasha's accessibility and notifications, finish any active ChatGPT voice session, then launch 女助手 once. Confirm both the MCP server and voice are operational independently, and check the ongoing notification. See TODO.md for the full verification list. The code changes have not yet been device-tested.

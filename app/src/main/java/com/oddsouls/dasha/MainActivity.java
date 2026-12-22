@@ -1,6 +1,15 @@
 package com.oddsouls.dasha;
 
 import android.app.Activity;
+import android.Manifest;
+import android.app.NotificationManager;
+import android.os.Build;
+import android.content.pm.LauncherApps;
+import android.content.pm.ShortcutInfo;
+import android.os.Process;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
@@ -24,17 +33,20 @@ public final class MainActivity extends Activity {
     private static final String VOICE_URL = "https://chatgpt.com/voice";
     private TextView status;
     private String launchDiagnostics = "";
+    private static final int REQUEST_NOTIFICATIONS = 17;
+    private boolean autoStartPending;
+    private boolean waitingForAccessibility;
+    private boolean notificationRequestPending;
 
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        ResidentService.start(this);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(32, 48, 32, 24);
         root.setBackgroundColor(Color.WHITE);
         TextView heading = new TextView(this);
-        heading.setText("Даша 0.1.8 — запуск MCP и голоса");
+        heading.setText("Даша 0.1.9 — запуск MCP и голоса");
         heading.setTextSize(22);
         heading.setTextColor(Color.BLACK);
         root.addView(heading);
@@ -49,6 +61,7 @@ public final class MainActivity extends Activity {
             clipboard.setPrimaryClip(ClipData.newPlainText("Dasha launch diagnostics", status.getText()));
         });
         add(root, "Запустить MCP и голос", v -> startBoth());
+        add(root, "7. Ярлык Voice (LauncherApps, эксперимент)", v -> launchVoiceShortcut());
         add(root, "0. Только голос (проверенный запуск)", v -> launchVoice());
         add(root, "1. Голос ChatGPT (ссылка в приложение)", v -> {
             Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(VOICE_URL));
@@ -73,8 +86,90 @@ public final class MainActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         scroll.addView(root);
         setContentView(scroll);
-        if ("com.oddsouls.dasha.SHOW_MCP_RESULT".equals(getIntent().getAction())) appendLog(VoiceLaunchService.mcpLog());
-        else if (state == null) root.post(this::startBoth);
+        autoStartPending = state == null && !isMenuIntent(getIntent());
+        if (state != null) {
+            autoStartPending = state.getBoolean("autoStartPending");
+            waitingForAccessibility = state.getBoolean("waitingForAccessibility");
+            notificationRequestPending = state.getBoolean("notificationRequestPending");
+        }
+        if (isMenuIntent(getIntent())) appendLog(VoiceLaunchService.mcpLog());
+        root.post(this::prepareNotificationAndLaunch);
+    }
+
+    private boolean isMenuIntent(Intent intent) {
+        if (intent == null) return false;
+        String action = intent.getAction();
+        return "com.oddsouls.dasha.SHOW_MENU".equals(action)
+                || "com.oddsouls.dasha.SHOW_MCP_RESULT".equals(action);
+    }
+
+    private void prepareNotificationAndLaunch() {
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                && !notificationRequestPending
+                && !getPreferences(MODE_PRIVATE).getBoolean("notificationAsked", false)) {
+            notificationRequestPending = true;
+            getPreferences(MODE_PRIVATE).edit().putBoolean("notificationAsked", true).apply();
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQUEST_NOTIFICATIONS);
+            return;
+        }
+        if (!notificationRequestPending) finishPreparation();
+    }
+
+    private void finishPreparation() {
+        if (!ResidentService.start(this)) appendLog("Не удалось запустить фоновую службу Даши.");
+        if (!getSystemService(NotificationManager.class).areNotificationsEnabled()) {
+            appendLog("Уведомления Даши отключены. Разрешите их в настройках для значка в трее.");
+        }
+        if (autoStartPending) {
+            autoStartPending = false;
+            startBoth();
+        }
+    }
+
+    @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(requestCode, permissions, results);
+        if (requestCode == REQUEST_NOTIFICATIONS) {
+            notificationRequestPending = false;
+            finishPreparation();
+        }
+    }
+
+    @Override protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putBoolean("autoStartPending", autoStartPending);
+        outState.putBoolean("waitingForAccessibility", waitingForAccessibility);
+        outState.putBoolean("notificationRequestPending", notificationRequestPending);
+    }
+
+    private void launchVoiceShortcut() {
+        try {
+            LauncherApps launcher = getSystemService(LauncherApps.class);
+            if (launcher == null || !launcher.hasShortcutHostPermission()) {
+                appendLog("7: Android не дал Даше доступ к ярлыкам. Нужна активная роль лаунчера или голосовой службы; роль автоматически не меняю.");
+                return;
+            }
+            LauncherApps.ShortcutQuery query = new LauncherApps.ShortcutQuery();
+            query.setPackage(CHATGPT);
+            query.setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST
+                    | LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC | LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED);
+            List<ShortcutInfo> shortcuts = launcher.getShortcuts(query, Process.myUserHandle());
+            List<ShortcutInfo> matches = new ArrayList<>();
+            if (shortcuts != null) for (ShortcutInfo shortcut : shortcuts) {
+                String label = String.valueOf(shortcut.getShortLabel()) + " " + String.valueOf(shortcut.getLongLabel());
+                appendLog("7: " + shortcut.getId() + " — " + label);
+                String lower = label.toLowerCase(Locale.ROOT);
+                if (shortcut.isEnabled() && (lower.contains("voice") || lower.contains("голос"))) matches.add(shortcut);
+            }
+            if (matches.size() != 1) {
+                appendLog("7: найдено голосовых ярлыков: " + matches.size() + ". Не запускаю неоднозначный ярлык.");
+                return;
+            }
+            launcher.startShortcut(matches.get(0), null, null);
+            appendLog("7: запрос запуска ярлыка отправлен; голос нужно проверить.");
+        } catch (Exception e) {
+            appendLog("7: " + e.getClass().getSimpleName() + ": " + e.getMessage());
+        }
     }
 
     private void appendLog(String line) {
@@ -86,20 +181,25 @@ public final class MainActivity extends Activity {
         status.setText(launchDiagnostics + "\nНачинаю запуск MCP и голоса.");
         if (!VoiceLaunchService.available()) {
             appendLog("ОШИБКА: включи Даша — запуск голоса в специальных возможностях.");
+            waitingForAccessibility = true;
             startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS));
             return;
         }
         if (VoiceLaunchService.voiceAlreadyActive()) { appendLog("Голосовой экран ChatGPT уже открыт."); moveTaskToBack(true); return; }
         Intent i = getPackageManager().getLaunchIntentForPackage("com.danielealbano.androidremotecontrolmcp");
-        if (i == null) { appendLog("ОШИБКА: приложение MCP не найдено."); return; }
+        if (i == null) { appendLog("ОШИБКА: приложение MCP не найдено. Запускаю голос независимо."); launchVoice(); return; }
         VoiceLaunchService.armMcp();
-        if (!launch(i, "MCP")) VoiceLaunchService.cancelMcp();
+        if (!launch(i, "MCP")) { VoiceLaunchService.cancelMcp(); launchVoice(); }
         appendLog(VoiceLaunchService.mcpLog());
     }
 
     @Override protected void onResume() {
         super.onResume();
         if (status != null && !VoiceLaunchService.mcpLog().isEmpty()) appendLog(VoiceLaunchService.mcpLog());
+        if (waitingForAccessibility && VoiceLaunchService.available()) {
+            waitingForAccessibility = false;
+            startBoth();
+        }
     }
 
     private void launchVoice() {
@@ -120,7 +220,7 @@ public final class MainActivity extends Activity {
         setIntent(intent);
         launchDiagnostics = describeIncomingIntent(intent);
         if (status == null) return;
-        if ("com.oddsouls.dasha.SHOW_MCP_RESULT".equals(intent.getAction())) appendLog(VoiceLaunchService.mcpLog());
+        if (isMenuIntent(intent)) appendLog(VoiceLaunchService.mcpLog());
         else if (!VoiceLaunchService.mcpBusy()) startBoth();
     }
 

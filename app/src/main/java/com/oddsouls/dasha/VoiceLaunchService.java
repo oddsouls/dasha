@@ -26,11 +26,17 @@ public final class VoiceLaunchService extends AccessibilityService {
         }
     };
 
+    // Only one Android app can be foreground. Once the Start Server action is
+    // dispatched, AAR runs its own background service and voice starts independently.
     private final Runnable mcpRetry = new Runnable() {
         public void run() {
             if (mcpDeadline == 0) return;
+            if (mcpClicked) {
+                handoffVoice("MCP start request dispatched; server readiness will not block voice.");
+                return;
+            }
             if (SystemClock.uptimeMillis() >= mcpDeadline) {
-                failMcp(mcpClicked ? "Не подтверждён запуск MCP: кнопка Stop Server не появилась." : "Не найдена кнопка Start Server.");
+                handoffVoice("MCP start not confirmed; continuing with voice independently.");
                 return;
             }
             AccessibilityNodeInfo root = getRootInActiveWindow();
@@ -38,32 +44,58 @@ public final class VoiceLaunchService extends AccessibilityService {
                 try {
                     if (MCP.contentEquals(root.getPackageName() == null ? "" : root.getPackageName())) {
                         if (hasLabel(root, false)) {
-                            mcpLog += "\n3. Интерфейс MCP подтверждает запущенный сервер (Stop Server).";
-                            mcpDeadline = 0;
-                            mcpLog += "\n4. Передаю управление голосовому ChatGPT.";
-                            if (voiceAlreadyActive()) { mcpLog += "\\nГолосовой экран ChatGPT уже активен; повторный запуск пропущен."; return; }
-                            arm();
-                            try {
-                                Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse("https://chatgpt.com/voice"));
-                                i.setPackage(CHATGPT);
-                                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                                startActivity(i);
-                            } catch (Exception e) {
-                                cancel();
-                                failMcp("ChatGPT: " + e);
-                            }
+                            handoffVoice("MCP already running (Stop Server visible).");
                             return;
                         }
-                        if (!mcpClicked && clickStart(root)) {
+                        if (clickStart(root)) {
                             mcpClicked = true;
-                            mcpLog += "\n2. Нажата кнопка Start Server. Ожидаю подтверждения.";
+                            mcpLog += "\nStart Server clicked. Voice handoff scheduled.";
+                            // Give AAR's activity a brief chance to start its service,
+                            // but never wait for the full server/tunnel handshake.
+                            MAIN.postDelayed(this, 650);
+                            return;
                         }
                     }
                 } finally { root.recycle(); }
             }
-            MAIN.postDelayed(this, 350);
+            MAIN.postDelayed(this, 250);
         }
     };
+
+    private void handoffVoice(String reason) {
+        cancelMcp();
+        mcpLog += "\n" + reason;
+        if (voiceAlreadyActive()) {
+            mcpLog += "\nVoice conversation already visible.";
+            return;
+        }
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        boolean ownFlow = false;
+        if (root != null) {
+            try {
+                CharSequence pkg = root.getPackageName();
+                ownFlow = MCP.contentEquals(pkg == null ? "" : pkg)
+                        || "com.oddsouls.dasha".contentEquals(pkg == null ? "" : pkg)
+                        || CHATGPT.contentEquals(pkg == null ? "" : pkg);
+            } finally { root.recycle(); }
+        }
+        if (!ownFlow) {
+            mcpLog += "\nVoice handoff skipped: user has left the launch flow.";
+            return;
+        }
+        arm();
+        try {
+            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse("https://chatgpt.com/voice"));
+            i.setPackage(CHATGPT);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+            mcpLog += "\nChatGPT voice request sent.";
+        } catch (Exception e) {
+            cancel();
+            failMcp("ChatGPT: " + e);
+        }
+    }
+
     static boolean voiceAlreadyActive() {
         VoiceLaunchService service = instance;
         if (service == null) return false;
@@ -72,20 +104,18 @@ public final class VoiceLaunchService extends AccessibilityService {
         try {
             CharSequence pkg = root.getPackageName();
             if (!CHATGPT.contentEquals(pkg == null ? "" : pkg)) return false;
-            // If the voice-start control is absent, the foreground ChatGPT screen
-            // may already be a voice session; do not claim certainty.
-            return !service.hasVoiceStart(root);
+            return service.hasActiveVoiceControl(root);
         } finally { root.recycle(); }
     }
-    private boolean hasVoiceStart(AccessibilityNodeInfo node) {
+    private boolean hasActiveVoiceControl(AccessibilityNodeInfo node) {
         CharSequence desc = node.getContentDescription();
-        if (desc != null && ("Start a voice conversation".contentEquals(desc)
-            || "Начать голосовой разговор".contentEquals(desc)
-            || "Начать голосовую беседу".contentEquals(desc))) return true;
+        if (node.isVisibleToUser() && desc != null && ("Turn microphone off".contentEquals(desc)
+            || "Turn microphone on".contentEquals(desc) || "End voice conversation".contentEquals(desc)
+            || "Выключить микрофон".contentEquals(desc) || "Включить микрофон".contentEquals(desc))) return true;
         for (int i = 0; i < node.getChildCount(); i++) {
             AccessibilityNodeInfo child = node.getChild(i);
             if (child == null) continue;
-            try { if (hasVoiceStart(child)) return true; }
+            try { if (hasActiveVoiceControl(child)) return true; }
             finally { child.recycle(); }
         }
         return false;
@@ -99,8 +129,8 @@ public final class VoiceLaunchService extends AccessibilityService {
         MAIN.removeCallbacks(service.mcpRetry);
         mcpLog = "1. Открываю Android Remote Control MCP; Shizuku не нужен.";
         mcpClicked = false;
-        mcpDeadline = SystemClock.uptimeMillis() + 30000;
-        MAIN.postDelayed(service.mcpRetry, 350);
+        mcpDeadline = SystemClock.uptimeMillis() + 8000;
+        MAIN.postDelayed(service.mcpRetry, 250);
     }
     static void cancelMcp() {
         mcpDeadline = 0;
