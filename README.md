@@ -16,6 +16,8 @@ For updates, recover the original signing keystore and check its certificate SHA
 - `DASHA_KEYSTORE_PASSWORD`, `DASHA_KEY_ALIAS`, `DASHA_KEY_PASSWORD`: matching credentials.
 - `DASHA_SIGNER_SHA256`: certificate SHA-256 fingerprint expected on the installed APK.
 
+For the one-time migration to a new permanent key when no original key exists, run `bash setup-signing.sh` on a trusted Linux machine with `gh`, JDK 17+ and OpenSSL, authenticated to GitHub with repository secret-write permissions. The script reuses its local key on subsequent runs, refuses to replace an already configured key when the local backup is missing, stores credentials as Actions secrets, and starts the build. Back up the entire `~/.local/share/dasha-signing` directory securely before relying on future updates.
+
 CI refuses to publish if any secret is missing or the actual APK signer differs from the expected fingerprint. If the original private key cannot be recovered, arrange an authorized one-time migration (export data if needed, uninstall old app, install with a new persistent key) and use that key for future updates. Do not silently uninstall or alter the application ID. Use the version-specific release APK link, not the stale branch asset.
 
 ## Device test
