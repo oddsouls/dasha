@@ -1,5 +1,5 @@
-utc=2026-12-22T05:07:55Z
-stage=github_secret_access
-exit_code=1
-result=failed
-reason=github_secrets_permission_denied
+utc=2026-12-22T05:17:13Z
+stage=build_dispatched
+exit_code=0
+result=success
+reason=none
