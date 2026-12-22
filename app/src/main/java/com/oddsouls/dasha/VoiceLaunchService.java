@@ -38,7 +38,7 @@ public final class VoiceLaunchService extends AccessibilityService {
             if (mcpClicked) {
                 AccessibilityNodeInfo check = getRootInActiveWindow();
                 if (check != null) {
-                    try { if (MCP.contentEquals(String.valueOf(check.getPackageName())) && hasLabel(check, false)) { mcpVerified = true; handoffVoice("MCP running confirmed by Stop Server control."); return; } }
+                    try { if (MCP.contentEquals(String.valueOf(check.getPackageName())) && hasLabel(check, false)) { mcpVerified = true; finishMcp("MCP running confirmed by Stop Server control."); return; } }
                     finally { check.recycle(); }
                 }
                 if (SystemClock.uptimeMillis() >= mcpDeadline) { mcpClicked = false; mcpDeadline = SystemClock.uptimeMillis() + 4000; mcpLog += "\nMCP confirmation timeout; retrying."; }
@@ -55,7 +55,7 @@ public final class VoiceLaunchService extends AccessibilityService {
                     if (MCP.contentEquals(root.getPackageName() == null ? "" : root.getPackageName())) {
                         if (hasLabel(root, false)) {
                             mcpVerified = true;
-                            handoffVoice("MCP already running (Stop Server visible).");
+                            finishMcp("MCP already running (Stop Server visible).");
                             return;
                         }
                         if (mcpAttempts >= 5) { failMcp("MCP start failed after five attempts."); return; }
@@ -75,39 +75,10 @@ public final class VoiceLaunchService extends AccessibilityService {
         }
     };
 
-    private void handoffVoice(String reason) {
+    private void finishMcp(String reason) {
         cancelMcp();
         mcpLog += "\n" + reason;
-        if (!mcpVerified) { failMcp("MCP not confirmed; voice launch blocked."); return; }
-        if (voiceAlreadyActive()) {
-            mcpLog += "\nVoice conversation already visible.";
-            return;
-        }
-        AccessibilityNodeInfo root = getRootInActiveWindow();
-        boolean ownFlow = false;
-        if (root != null) {
-            try {
-                CharSequence pkg = root.getPackageName();
-                ownFlow = MCP.contentEquals(pkg == null ? "" : pkg)
-                        || "com.oddsouls.dasha".contentEquals(pkg == null ? "" : pkg)
-                        || CHATGPT.contentEquals(pkg == null ? "" : pkg);
-            } finally { root.recycle(); }
-        }
-        if (!ownFlow) {
-            mcpLog += "\nVoice handoff skipped: user has left the launch flow.";
-            return;
-        }
-        arm();
-        try {
-            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse("https://chatgpt.com/voice"));
-            i.setPackage(CHATGPT);
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivity(i);
-            mcpLog += "\nChatGPT voice request sent.";
-        } catch (Exception e) {
-            cancel();
-            failMcp("ChatGPT: " + e);
-        }
+        // Voice was requested first; never reopen it after MCP confirmation.
     }
 
     static boolean voiceAlreadyActive() {
@@ -141,7 +112,7 @@ public final class VoiceLaunchService extends AccessibilityService {
         if (service == null) return;
         cancel();
         MAIN.removeCallbacks(service.mcpRetry);
-        mcpLog = "1. Открываю Android Remote Control MCP; Shizuku не нужен.";
+        mcpLog = "2. Открываю Android Remote Control MCP после ChatGPT; Shizuku не нужен.";
         mcpClicked = false;
         mcpVerified = false;
         mcpAttempts = 0;
