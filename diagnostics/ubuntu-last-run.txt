@@ -1,4 +1,5 @@
-utc=2026-12-22T05:02:50Z
+utc=2026-12-22T05:07:55Z
 stage=github_secret_access
 exit_code=1
 result=failed
+reason=github_secrets_permission_denied
