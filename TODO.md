@@ -14,8 +14,8 @@
 - Next: with Andrey's authorization, inspect Gemini's `Gemini on lock screen` / `Use Gemini without unlocking` option and OriginOS assistant settings/permissions. Test the supported assistant entry point with the phone locked, then verify actual Gemini UI and whether a harmless question can be sent and answered via MCP without unlocking. Keep ordinary full-app access protected; if the system requests authentication, report it. Record proven steps and limitations in `oddsouls/book` SKILLS.md and X300.txt.
 
 
-## Experimental pocket mode (0.1.11)
-- User-enabled only, expires after 30 minutes. Foreground service acquires partial CPU and proximity display wake locks; the display blanks when the sensor reports near and returns when uncovered. No forced lock dismissal, security-setting changes, or permission escalation.
+## Experimental pocket mode (0.1.12)
+- User-enabled only; default unlimited, selectable 15/30/60/120/240 minutes; saved choice. Unlimited holds wake locks until explicitly stopped or service is destroyed, not automatically restarted at boot. Foreground service acquires partial CPU and proximity display wake locks; the display blanks when the sensor reports near and returns when uncovered. No forced lock dismissal, security-setting changes, or permission escalation.
 - Stop via menu or notification; wake locks are released on stop, timeout or service destruction. Not enabled at boot; ordinary power-button locking remains unchanged.
 - Verify on Vivo X300: start unlocked; cover/uncover sensor; confirm display actually blanks/returns, no keyguard after uncovering, AR remains responsive while covered, Gemini can open and a harmless query returns, and existing ChatGPT voice is not interrupted. Test timeout, stop action, power button and notification. Record failures; CPU wake lock does not guarantee third-party apps survive OriginOS background restrictions.
 - Without a supported proximity wake lock, ordinary Android apps cannot arbitrarily power off the display while keeping the session unlocked via public APIs. Do not silently disable the lock screen.
