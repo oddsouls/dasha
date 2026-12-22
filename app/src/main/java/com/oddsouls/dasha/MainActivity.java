@@ -46,7 +46,7 @@ public final class MainActivity extends Activity {
         root.setPadding(32, 48, 32, 24);
         root.setBackgroundColor(Color.WHITE);
         TextView heading = new TextView(this);
-        heading.setText("Даша 0.1.12 — запуск MCP и голоса");
+        heading.setText("Даша 0.1.13 — запуск MCP и голоса");
         heading.setTextSize(22);
         heading.setTextColor(Color.BLACK);
         root.addView(heading);
@@ -88,7 +88,7 @@ public final class MainActivity extends Activity {
             int minutes = pocketDurations[index];
             getPreferences(MODE_PRIVATE).edit().putInt("pocketDurationIndex", index).apply();
             if (ResidentService.startPocket(this, minutes)) {
-                appendLog("Запрос карманного режима отправлен. Закрой датчик приближения, чтобы погасить дисплей; открой, чтобы вернуть изображение. Проверяем MCP и Жанну отдельно. " + (minutes == 0 ? "Бессрочно, пока не отключишь. Расход батареи повышен." : "Автоотключение через " + minutes + " мин."));
+                appendLog("Запрос карманного режима отправлен. Закрой датчик приближения, чтобы погасить дисплей; открой, чтобы вернуть изображение. Кнопка питания или системный переход в сон завершает режим; обычная защита Android сохраняется. Проверяем MCP и Жанну отдельно. " + (minutes == 0 ? "Бессрочно, пока не отключишь. Расход батареи повышен." : "Автоотключение через " + minutes + " мин."));
                 new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() ->
                     appendLog(ResidentService.isPocketActive() ? "Карманный режим включён." : "Карманный режим не активирован."), 500);
             } else appendLog("Не удалось запустить карманный режим.");
