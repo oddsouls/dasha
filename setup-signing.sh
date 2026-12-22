@@ -10,12 +10,13 @@ alias="dasha"
 report="$dir/ubuntu-last-run.txt"
 remote_report="diagnostics/ubuntu-last-run.txt"
 stage="preflight"
+reason="none"
 install -d -m 700 "$dir"
 publish_report() {
   local rc=$?
   trap - EXIT
   set +e
-  printf 'utc=%s\nstage=%s\nexit_code=%s\nresult=%s\n' "$(date -u +%FT%TZ)" "$stage" "$rc" "$([[ "$rc" == 0 ]] && echo success || echo failed)" > "$report"
+  printf 'utc=%s\nstage=%s\nexit_code=%s\nresult=%s\nreason=%s\n' "$(date -u +%FT%TZ)" "$stage" "$rc" "$([[ "$rc" == 0 ]] && echo success || echo failed)" "$reason" > "$report"
   if command -v gh >/dev/null && gh auth status >/dev/null 2>&1; then
     local sha content
     sha="$(gh api "repos/$repo/contents/$remote_report?ref=main" --jq .sha 2>/dev/null)"
@@ -40,7 +41,20 @@ for cmd in gh keytool openssl base64; do command -v "$cmd" >/dev/null || { echo 
 stage="github_authentication"
 gh auth status >/dev/null 2>&1 || { echo "Sign in to GitHub first: gh auth login" >&2; exit 1; }
 stage="github_secret_access"
-secrets="$(gh secret list --repo "$repo" --json name --jq '.[].name')"
+errfile="$(mktemp "$dir/gh-error.XXXXXXXX")"
+if secrets="$(gh api --paginate "repos/$repo/actions/secrets?per_page=100" --jq '.secrets[].name' 2>"$errfile")"; then
+  rm -f -- "$errfile"
+else
+  if grep -Eq 'HTTP 403|Resource not accessible|[Ff]orbidden' "$errfile"; then reason="github_secrets_permission_denied";
+  elif grep -Eq 'HTTP 404|Not Found' "$errfile"; then reason="github_secrets_not_found_or_hidden";
+  elif grep -Eq 'HTTP 401|Bad credentials' "$errfile"; then reason="github_authentication_invalid";
+  elif grep -Eqi 'unknown flag|unknown command|unknown shorthand' "$errfile"; then reason="github_cli_incompatible";
+  elif grep -Eqi 'scope|SSO' "$errfile"; then reason="github_scope_or_sso_required";
+  else reason="github_secret_api_failed"; fi
+  rm -f -- "$errfile"
+  echo "Secret access failed: $reason" >&2
+  exit 1
+fi
 install -d -m 700 "$dir"
 stage="local_key_setup"
 if [[ ! -f "$key" && ! -f "$passfile" ]]; then
