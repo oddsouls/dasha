@@ -187,9 +187,9 @@ public final class MainActivity extends Activity {
         }
         if (VoiceLaunchService.voiceAlreadyActive()) { appendLog("Голосовой экран ChatGPT уже открыт."); moveTaskToBack(true); return; }
         Intent i = getPackageManager().getLaunchIntentForPackage("com.danielealbano.androidremotecontrolmcp");
-        if (i == null) { appendLog("ОШИБКА: приложение MCP не найдено. Запускаю голос независимо."); launchVoice(); return; }
+        if (i == null) { appendLog("ОШИБКА: приложение MCP не найдено. Голос не запускаю."); return; }
         VoiceLaunchService.armMcp();
-        if (!launch(i, "MCP")) { VoiceLaunchService.cancelMcp(); launchVoice(); }
+        if (!launch(i, "MCP")) { VoiceLaunchService.cancelMcp(); appendLog("ОШИБКА: MCP не открылся. Голос не запускаю."); }
         appendLog(VoiceLaunchService.mcpLog());
     }
 
