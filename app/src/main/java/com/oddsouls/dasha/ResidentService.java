@@ -17,7 +17,8 @@ public final class ResidentService extends Service {
     private static final String CHANNEL = "dasha_resident_v2";
     private static final String START_POCKET = "com.oddsouls.dasha.START_POCKET";
     private static final String STOP_POCKET = "com.oddsouls.dasha.STOP_POCKET";
-    private static final long SESSION_MS = 30 * 60 * 1000L;
+    private static final String EXTRA_MINUTES = "duration_minutes";
+    private int sessionMinutes;
     private static volatile boolean pocketActive;
     private PowerManager.WakeLock cpuLock;
     private PowerManager.WakeLock proximityLock;
@@ -25,7 +26,11 @@ public final class ResidentService extends Service {
     private final Runnable expire = () -> stopPocketMode();
     
     public static boolean start(Context context) { return dispatch(context, null); }
-    public static boolean startPocket(Context context) { return dispatch(context, START_POCKET); }
+    public static boolean startPocket(Context context, int minutes) {
+        Intent intent = new Intent(context, ResidentService.class).setAction(START_POCKET);
+        intent.putExtra(EXTRA_MINUTES, minutes);
+        return dispatchIntent(context, intent);
+    }
     public static boolean stopPocket(Context context) { return dispatch(context, STOP_POCKET); }
     public static boolean isPocketActive() { return pocketActive; }
     public static boolean supportsPocket(Context context) {
@@ -35,6 +40,9 @@ public final class ResidentService extends Service {
     private static boolean dispatch(Context context, String action) {
         Intent intent = new Intent(context, ResidentService.class);
         intent.setAction(action);
+        return dispatchIntent(context, intent);
+    }
+    private static boolean dispatchIntent(Context context, Intent intent) {
         try { context.startForegroundService(intent); return true; }
         catch (Exception error) { android.util.Log.e("DashaResident", "Unable to start foreground service", error); return false; }
     }
@@ -52,7 +60,7 @@ public final class ResidentService extends Service {
         Notification.Builder builder = new Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_dasha_notification)
             .setContentTitle("Даша")
-            .setContentText(pocketActive ? "Карманный режим · до 30 минут · остановить в меню" : "Фоновая служба · открыть меню")
+            .setContentText(pocketActive ? ("Карманный режим · " + (sessionMinutes == 0 ? "бессрочно" : sessionMinutes + " мин") + " · остановить в меню") : "Фоновая служба · открыть меню")
             .setContentIntent(pending)
             .setOnlyAlertOnce(true)
             .setOngoing(true);
@@ -66,7 +74,8 @@ public final class ResidentService extends Service {
     private void refreshNotification() {
         getSystemService(NotificationManager.class).notify(10, notification());
     }
-    private void startPocketMode() {
+    private void startPocketMode(int minutes) {
+        if (minutes < 0 || minutes > 1440) return;
         KeyguardManager keyguard = getSystemService(KeyguardManager.class);
         PowerManager pm = getSystemService(PowerManager.class);
         // Only start in an already unlocked user session; never dismiss the keyguard.
@@ -80,10 +89,17 @@ public final class ResidentService extends Service {
             proximityLock = pm.newWakeLock(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK, "Dasha:PocketDisplay");
             cpuLock.setReferenceCounted(false);
             proximityLock.setReferenceCounted(false);
-            cpuLock.acquire(SESSION_MS);
-            proximityLock.acquire(SESSION_MS);
+            sessionMinutes = minutes;
+            if (minutes == 0) {
+                cpuLock.acquire();
+                proximityLock.acquire();
+            } else {
+                long durationMs = minutes * 60_000L;
+                cpuLock.acquire(durationMs);
+                proximityLock.acquire(durationMs);
+                handler.postDelayed(expire, durationMs);
+            }
             pocketActive = true;
-            handler.postDelayed(expire, SESSION_MS);
         } catch (RuntimeException error) {
             releaseLocks();
             android.util.Log.e("DashaResident", "Pocket mode unavailable", error);
@@ -104,7 +120,7 @@ public final class ResidentService extends Service {
     }
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent == null ? null : intent.getAction();
-        if (START_POCKET.equals(action)) startPocketMode();
+        if (START_POCKET.equals(action)) startPocketMode(intent.getIntExtra(EXTRA_MINUTES, 0));
         else if (STOP_POCKET.equals(action)) stopPocketMode();
         return START_STICKY;
     }
