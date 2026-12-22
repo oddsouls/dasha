@@ -178,19 +178,34 @@ public final class MainActivity extends Activity {
 
     private void startBoth() {
         if (VoiceLaunchService.mcpBusy()) return;
-        status.setText(launchDiagnostics + "\nНачинаю запуск MCP и голоса.");
+        status.setText(launchDiagnostics + "\nСначала запускаю голос ChatGPT, затем MCP.");
         if (!VoiceLaunchService.available()) {
             appendLog("ОШИБКА: включи Даша — запуск голоса в специальных возможностях.");
             waitingForAccessibility = true;
             startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS));
             return;
         }
-        if (VoiceLaunchService.voiceAlreadyActive()) { appendLog("Голосовой экран ChatGPT уже открыт."); moveTaskToBack(true); return; }
-        Intent i = getPackageManager().getLaunchIntentForPackage("com.danielealbano.androidremotecontrolmcp");
-        if (i == null) { appendLog("ОШИБКА: приложение MCP не найдено. Голос не запускаю."); return; }
-        VoiceLaunchService.armMcp();
-        if (!launch(i, "MCP")) { VoiceLaunchService.cancelMcp(); appendLog("ОШИБКА: MCP не открылся. Голос не запускаю."); }
-        appendLog(VoiceLaunchService.mcpLog());
+        Intent mcp = getPackageManager().getLaunchIntentForPackage("com.danielealbano.androidremotecontrolmcp");
+        if (mcp == null) { appendLog("ОШИБКА: приложение MCP не найдено."); return; }
+        if (!VoiceLaunchService.voiceAlreadyActive()) {
+            VoiceLaunchService.arm();
+            Intent voice = new Intent(Intent.ACTION_VIEW, Uri.parse(VOICE_URL));
+            voice.setPackage(CHATGPT);
+            if (!launch(voice, "VOICE_FIRST")) {
+                VoiceLaunchService.cancel();
+                appendLog("ОШИБКА: запрос запуска ChatGPT не отправлен.");
+                return;
+            }
+        } else appendLog("Голосовой режим уже открыт.");
+        // Dispatch MCP after the ChatGPT launch request, without waiting for voice startup.
+        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+            if (!VoiceLaunchService.available()) return;
+            VoiceLaunchService.armMcp();
+            if (!launch(mcp, "MCP_SECOND")) {
+                VoiceLaunchService.cancelMcp();
+                appendLog("ОШИБКА: MCP не открылся.");
+            }
+        }, 1200);
     }
 
     @Override protected void onResume() {
