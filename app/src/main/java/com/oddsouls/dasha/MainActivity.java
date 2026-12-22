@@ -46,21 +46,37 @@ public final class MainActivity extends Activity {
         root.setPadding(32, 48, 32, 24);
         root.setBackgroundColor(Color.WHITE);
         TextView heading = new TextView(this);
-        heading.setText("Даша 0.1.13 — запуск MCP и голоса");
+        heading.setText("Панда — управление");
         heading.setTextSize(22);
         heading.setTextColor(Color.BLACK);
         root.addView(heading);
         status = new TextView(this);
         launchDiagnostics = describeIncomingIntent(getIntent());
-        status.setText(launchDiagnostics + "\nВыбери способ. Запрос не подтверждает запуск голоса.");
+        status.setText("Запуск MCP и голоса выполняется автоматически.");
         status.setTextSize(16);
         status.setTextColor(Color.DKGRAY);
         root.addView(status);
-        add(root, "Скопировать диагностику запуска", v -> {
-            ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-            clipboard.setPrimaryClip(ClipData.newPlainText("Dasha launch diagnostics", status.getText()));
+        LinearLayout settings = new LinearLayout(this);
+        settings.setOrientation(LinearLayout.VERTICAL);
+        settings.setVisibility(View.GONE);
+        add(root, "Настройки", v -> {
+            settings.setVisibility(settings.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
         });
-        add(root, "Запустить MCP и голос", v -> startBoth());
+        TextView priorityLabel = new TextView(this);
+        priorityLabel.setText("Приоритет запуска MCP:");
+        root.addView(priorityLabel);
+        android.widget.RadioGroup priority = new android.widget.RadioGroup(this);
+        android.widget.RadioButton accessibility = new android.widget.RadioButton(this);
+        accessibility.setText("Accessibility");
+        android.widget.RadioButton shizuku = new android.widget.RadioButton(this);
+        shizuku.setText("Shizuku");
+        priority.addView(accessibility);
+        priority.addView(shizuku);
+        boolean preferShizuku = getPreferences(MODE_PRIVATE).getBoolean("preferShizuku", false);
+        (preferShizuku ? shizuku : accessibility).setChecked(true);
+        priority.setOnCheckedChangeListener((group, checkedId) ->
+            getPreferences(MODE_PRIVATE).edit().putBoolean("preferShizuku", shizuku.isChecked()).apply());
+        root.addView(priority);
         final int[] pocketDurations = {0, 15, 30, 60, 120, 240};
         final String[] pocketLabels = {"Бессрочно", "15 минут", "30 минут", "1 час", "2 часа", "4 часа"};
         TextView pocketLabel = new TextView(this);
@@ -97,33 +113,40 @@ public final class MainActivity extends Activity {
             if (ResidentService.stopPocket(this)) appendLog("Запрос отключения отправлен.");
             else appendLog("Не удалось отправить запрос отключения.");
         });
-        add(root, "Открыть Жанну (Gemini)", v -> {
+        add(settings, "Открыть Жанну (Gemini)", v -> {
             Intent i = getPackageManager().getLaunchIntentForPackage("com.google.android.apps.bard");
             if (i == null) { appendLog("Приложение Gemini не найдено."); return; }
             launch(i, "GEMINI");
         });
-        add(root, "7. Ярлык Voice (LauncherApps, эксперимент)", v -> launchVoiceShortcut());
-        add(root, "0. Только голос (проверенный запуск)", v -> launchVoice());
-        add(root, "1. Голос ChatGPT (ссылка в приложение)", v -> {
+        add(settings, "7. Ярлык Voice (LauncherApps, эксперимент)", v -> launchVoiceShortcut());
+        add(settings, "0. Только голос (проверенный запуск)", v -> launchVoice());
+        add(settings, "1. Голос ChatGPT (ссылка в приложение)", v -> {
             Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(VOICE_URL));
             i.setPackage(CHATGPT);
             launch(i, "VOICE_LINK");
         });
-        add(root, "2. ChatGPT AssistantProxy (прямой вызов)", v -> {
+        add(settings, "2. ChatGPT AssistantProxy (прямой вызов)", v -> {
             Intent i = new Intent(Intent.ACTION_ASSIST);
             i.setComponent(new ComponentName(CHATGPT, ASSIST_PROXY));
             launch(i, "ASSIST_PROXY");
         });
-        add(root, "3. ChatGPT ASSIST (только пакет)", v -> {
+        add(settings, "3. ChatGPT ASSIST (только пакет)", v -> {
             Intent i = new Intent(Intent.ACTION_ASSIST);
             i.setPackage(CHATGPT);
             launch(i, "ASSIST_PACKAGE");
         });
-        add(root, "4. Открыть обычный ChatGPT", v -> {
+        add(settings, "4. Открыть обычный ChatGPT", v -> {
             Intent i = getPackageManager().getLaunchIntentForPackage(CHATGPT);
             if (i == null) { status.setText("ChatGPT не найден через PackageManager."); return; }
             launch(i, "ChatGPT");
         });
+        add(settings, "Запустить MCP и голос", v -> startBoth());
+        add(settings, "Скопировать диагностику запуска", v -> {
+            ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            clipboard.setPrimaryClip(ClipData.newPlainText("Dasha launch diagnostics", status.getText()));
+        });
+        add(settings, "Запустить MCP и голос", v -> startBoth());
+        root.addView(settings);
         ScrollView scroll = new ScrollView(this);
         scroll.addView(root);
         setContentView(scroll);
