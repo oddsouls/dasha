@@ -22,6 +22,7 @@ public final class ResidentService extends Service {
     private static final String STOP_POCKET = "com.oddsouls.dasha.STOP_POCKET";
     private static final String EXTRA_MINUTES = "duration_minutes";
     private static final String START_NATIVE_MCP = "com.oddsouls.dasha.START_NATIVE_MCP";
+    private static final String ENSURE_NATIVE_MCP = "com.oddsouls.dasha.ENSURE_NATIVE_MCP";
     private static final String STOP_NATIVE_MCP = "com.oddsouls.dasha.STOP_NATIVE_MCP";
     private NativeMcpController nativeMcp;
     private PocketDarknessMonitor pocketMaskMonitor;
@@ -49,8 +50,17 @@ public final class ResidentService extends Service {
         return dispatchIntent(context, intent);
     }
     public static boolean stopPocket(Context context) { return dispatch(context, STOP_POCKET); }
-    static boolean startNativeMcp(Context context) { return dispatch(context, START_NATIVE_MCP); }
-    static boolean stopNativeMcp(Context context) { return dispatch(context, STOP_NATIVE_MCP); }
+    static boolean startNativeMcp(Context context) {
+        NativeMcpController.setEnabled(context, true);
+        return dispatch(context, START_NATIVE_MCP);
+    }
+    static boolean stopNativeMcp(Context context) {
+        NativeMcpController.setEnabled(context, false);
+        return dispatch(context, STOP_NATIVE_MCP);
+    }
+    static boolean ensureNativeMcp(Context context) {
+        return !NativeMcpController.enabled(context) || dispatch(context, ENSURE_NATIVE_MCP);
+    }
     static boolean nativeMcpRequested() { return current != null && current.nativeMcp != null && current.nativeMcp.requested(); }
     static String nativeMcpStatus() { return current == null || current.nativeMcp == null ? "служба не запущена" : current.nativeMcp.status(); }
     static String nativePairingToken() { return current == null || current.nativeMcp == null ? null : current.nativeMcp.pairingToken(); }
@@ -99,7 +109,7 @@ public final class ResidentService extends Service {
         Intent change = new Intent(this, ResidentService.class).setAction(enabled ? "DIRECT" : "ACCESS");
         PendingIntent toggle = PendingIntent.getService(this, 1, change, PendingIntent.FLAG_IMMUTABLE);
         String text = detail.isEmpty() ? "Открыть меню" : detail;
-        text += "\nВстроенный MCP (тест): " + nativeMcpStatus();
+        text += "\nMCP " + (NativeMcpController.enabled(this) ? "включён" : "отключён") + " · " + nativeMcpStatus();
         if (pocketActive) {
             text = "Карманный режим · " + (sessionMinutes == 0 ? "бессрочно" : sessionMinutes + " мин") + "\n" + text;
         }
@@ -113,11 +123,11 @@ public final class ResidentService extends Service {
             .setOnlyAlertOnce(true)
             .setOngoing(true);
         Intent nativeToggleIntent = new Intent(this, ResidentService.class)
-                .setAction(nativeMcpRequested() ? STOP_NATIVE_MCP : START_NATIVE_MCP);
+                .setAction(NativeMcpController.enabled(this) ? STOP_NATIVE_MCP : START_NATIVE_MCP);
         PendingIntent nativeToggle = PendingIntent.getService(this, 5, nativeToggleIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         builder.addAction(new Notification.Action.Builder((android.graphics.drawable.Icon) null,
-                nativeMcpRequested() ? "Стоп встроенного MCP" : "Старт встроенного MCP", nativeToggle).build());
+                NativeMcpController.enabled(this) ? "Отключить MCP" : "Включить MCP", nativeToggle).build());
         Intent mcp = getPackageManager().getLaunchIntentForPackage(VoiceLaunchService.MCP);
         if (mcp != null) {
             PendingIntent manual = PendingIntent.getActivity(this, 2, mcp, PendingIntent.FLAG_IMMUTABLE);
@@ -191,8 +201,17 @@ public final class ResidentService extends Service {
         String action = intent == null ? null : intent.getAction();
         if (START_POCKET.equals(action)) startPocketMode(intent.getIntExtra(EXTRA_MINUTES, 0));
         else if (STOP_POCKET.equals(action)) stopPocketMode();
-        else if (START_NATIVE_MCP.equals(action)) nativeMcp.start();
-        else if (STOP_NATIVE_MCP.equals(action)) nativeMcp.stop();
+        else if (START_NATIVE_MCP.equals(action)) {
+            NativeMcpController.setEnabled(this, true);
+            nativeMcp.start();
+        }
+        else if (ENSURE_NATIVE_MCP.equals(action)) {
+            if (NativeMcpController.enabled(this)) nativeMcp.start();
+        }
+        else if (STOP_NATIVE_MCP.equals(action)) {
+            NativeMcpController.setEnabled(this, false);
+            nativeMcp.stop();
+        }
         if ("ACCESS".equals(action) || "DIRECT".equals(action)) {
             ModeTile.select(this, "ACCESS".equals(action));
         }
