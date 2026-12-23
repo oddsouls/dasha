@@ -31,6 +31,20 @@
                 <category android:name="android.intent.category.DEFAULT"/>
             </intent-filter>
         </activity>
+        <!-- Opt-in Android 12+ voice interactor. No microphone or keyguard access. -->
+        <service android:name=".DashaSystemVoiceService" android:label="Даша"
+            android:enabled="@bool/dasha_system_voice_service_enabled"
+            android:permission="android.permission.BIND_VOICE_INTERACTION" android:exported="true">
+            <intent-filter><action android:name="android.service.voice.VoiceInteractionService"/></intent-filter>
+            <meta-data android:name="android.voice_interaction" android:resource="@xml/system_voice_interaction"/>
+        </service>
+        <service android:name=".DashaSystemVoiceService$SessionService"
+            android:enabled="@bool/dasha_system_voice_service_enabled"
+            android:permission="android.permission.BIND_VOICE_INTERACTION" android:exported="true"/>
+        <!-- Metadata compatibility only; deliberately not advertised as a recognizer. -->
+        <service android:name=".DashaSystemVoiceService$RecognitionPlaceholder"
+            android:enabled="@bool/dasha_system_voice_service_enabled"
+            android:exported="false"/>
         <service android:name=".VoiceLaunchService" android:label="Даша — голосовой запуск"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE" android:exported="true">
             <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>
