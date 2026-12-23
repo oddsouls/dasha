@@ -24,6 +24,7 @@ public final class ResidentService extends Service {
     private static final String START_NATIVE_MCP = "com.oddsouls.dasha.START_NATIVE_MCP";
     private static final String STOP_NATIVE_MCP = "com.oddsouls.dasha.STOP_NATIVE_MCP";
     private NativeMcpController nativeMcp;
+    private PocketDarknessMonitor pocketMaskMonitor;
     private int sessionMinutes;
     private static volatile boolean pocketActive;
     private PowerManager.WakeLock cpuLock;
@@ -73,6 +74,7 @@ public final class ResidentService extends Service {
         nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Даша работает", NotificationManager.IMPORTANCE_LOW));
         current = this;
         nativeMcp = new NativeMcpController(this, this::refreshNotification);
+        pocketMaskMonitor = new PocketDarknessMonitor(this);
         startForeground(10, notification());
         IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_OFF);
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(screenReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
@@ -163,6 +165,7 @@ public final class ResidentService extends Service {
                 handler.postDelayed(expire, durationMs);
             }
             pocketActive = true;
+            pocketMaskMonitor.start();
         } catch (RuntimeException error) {
             releaseLocks();
             android.util.Log.e("DashaResident", "Pocket mode unavailable", error);
@@ -172,6 +175,7 @@ public final class ResidentService extends Service {
     private void releaseLocks() {
         handler.removeCallbacks(expire);
         pocketActive = false;
+        if (pocketMaskMonitor != null) pocketMaskMonitor.stop();
         if (displayAwakeLock != null && displayAwakeLock.isHeld()) displayAwakeLock.release();
         if (proximityLock != null && proximityLock.isHeld()) proximityLock.release();
         if (cpuLock != null && cpuLock.isHeld()) cpuLock.release();
