@@ -10,6 +10,7 @@ Owner-approved scope, 2026-12-23. The Android application and its own MCP server
 
 ## Settings UI
 - Put every MCP configuration and diagnostic control in Dasha's existing **Settings** section, not on the main screen. This includes server enable/start/stop, local/remote connection state, port, secure pairing/authentication, relay configuration, connection check, and diagnostic logs. Only show supported controls; never display keys in the logs.
+- Provide a single persistent **MCP enabled / disabled** switch in Settings. Enabled starts the embedded server and permits automatic restart on subsequent Dasha launches; disabled stops it and prevents automatic restart. This controls only MCP, not ChatGPT voice or the resident tray service. Display actual listening/remote reachability independently of the switch's requested state. Do not silently enable the legacy MCP when the switch is off.
 - Keep the tray notification concise with the actual server state and an entry point to Settings. Keep the main screen focused on ordinary user operations such as pocket mode and voice.
 
 ## First milestone
