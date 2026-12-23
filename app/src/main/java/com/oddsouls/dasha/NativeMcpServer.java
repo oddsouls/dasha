@@ -161,10 +161,21 @@ final class NativeMcpServer implements AutoCloseable {
         }
         try {
             JSONObject result;
+            JSONObject requestJson;
             try {
-                result = dispatch(new JSONObject(new String(body, StandardCharsets.UTF_8)));
+                requestJson = new JSONObject(new String(body, StandardCharsets.UTF_8));
             } catch (JSONException e) {
-                result = error(JSONObject.NULL, -32700, "Invalid JSON");
+                respond(output, 200, "OK", error(JSONObject.NULL, -32700, "Invalid JSON"));
+                return;
+            }
+            try {
+                result = dispatch(requestJson);
+            } catch (JSONException | RuntimeException e) {
+                result = error(requestJson.opt("id") == null ? JSONObject.NULL : requestJson.opt("id"),
+                        -32603, "MCP request processing failed", new JSONObject()
+                                .put("stage", "dispatch").put("code", "INTERNAL_ERROR")
+                                .put("retryable", false).put("exceptionType", e.getClass().getSimpleName())
+                                .put("recovery", "Check server diagnostics and request format"));
             }
             if (result == null) respond(output, 202, "Accepted", null);
             else respond(output, 200, "OK", result);
@@ -209,12 +220,52 @@ final class NativeMcpServer implements AutoCloseable {
                 if (params.has("arguments") && (args == null || args.length() != 0)) {
                     return error(id, -32602, "Expected empty arguments");
                 }
-                JSONObject status = DeviceStatus.read(context, proximity);
-                return success(id, new JSONObject().put("content", new JSONArray()
-                        .put(new JSONObject().put("type", "text").put("text", status.toString()))));
+                return success(id, deviceStatusWithRetry());
             default:
                 return error(id, -32601, "Method not found");
         }
+    }
+
+    /** Retry only safe read-only diagnostics; do not extend this to sending or editing. */
+    private JSONObject deviceStatusWithRetry() throws JSONException {
+        long started = SystemClock.elapsedRealtime();
+        Exception last = null;
+        int attempts = 0;
+        boolean retryable = true;
+        for (int i = 1; i <= 3; i++) {
+            attempts = i;
+            try {
+                JSONObject status = DeviceStatus.read(context, proximity);
+                status.put("attempts", attempts);
+                status.put("elapsedMs", SystemClock.elapsedRealtime() - started);
+                return toolResult(status, false);
+            } catch (SecurityException | IllegalArgumentException e) {
+                retryable = false;
+                last = e;
+                break;
+            } catch (JSONException | RuntimeException e) {
+                last = e;
+                if (i < 3) SystemClock.sleep(120L * i);
+            }
+        }
+        String recovery = retryable
+                ? "Check Android display services and whether Dasha's resident service is running; retry status read."
+                : "Check Android permissions and request parameters before retrying.";
+        JSONObject details = new JSONObject().put("operation", "get_device_status")
+                .put("stage", "read_android_status")
+                .put("code", retryable ? "STATUS_READ_FAILED" : "STATUS_ACCESS_DENIED")
+                .put("attempts", attempts).put("retryable", retryable)
+                .put("elapsedMs", SystemClock.elapsedRealtime() - started)
+                .put("exceptionType", last == null ? "unknown" : last.getClass().getSimpleName())
+                .put("message", "Android display, keyguard or proximity status could not be collected.")
+                .put("recovery", recovery);
+        return toolResult(details, true);
+    }
+
+    private static JSONObject toolResult(JSONObject value, boolean failed) throws JSONException {
+        return new JSONObject().put("isError", failed)
+                .put("content", new JSONArray()
+                        .put(new JSONObject().put("type", "text").put("text", value.toString())));
     }
 
     private static JSONObject success(Object id, JSONObject result) throws JSONException {
@@ -222,8 +273,13 @@ final class NativeMcpServer implements AutoCloseable {
     }
 
     private static JSONObject error(Object id, int code, String message) throws JSONException {
-        return new JSONObject().put("jsonrpc", "2.0").put("id", id)
-                .put("error", new JSONObject().put("code", code).put("message", message));
+        return error(id, code, message, null);
+    }
+
+    private static JSONObject error(Object id, int code, String message, JSONObject details) throws JSONException {
+        JSONObject detail = new JSONObject().put("code", code).put("message", message);
+        if (details != null) detail.put("data", details);
+        return new JSONObject().put("jsonrpc", "2.0").put("id", id).put("error", detail);
     }
 
     private static void respond(OutputStream output, int status, String reason, JSONObject json)
