@@ -233,6 +233,9 @@ public final class VoiceLaunchService extends AccessibilityService {
         return false;
     }
     static boolean available() { return instance != null; }
+    static org.json.JSONObject nativeCompanion(String operation, org.json.JSONObject arguments) throws Exception {
+        return NativeCompanionActions.run(instance, operation, arguments);
+    }
     static org.json.JSONObject captureNativeScreenshot() throws Exception {
         return NativeScreenshot.capture(instance);
     }
