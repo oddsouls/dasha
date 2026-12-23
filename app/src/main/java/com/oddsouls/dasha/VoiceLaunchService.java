@@ -21,6 +21,7 @@ public final class VoiceLaunchService extends AccessibilityService {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static volatile VoiceLaunchService instance;
     private static volatile long deadline;
+    private android.view.View pocketMask;
     private static boolean companionPending;
     private final Runnable retry = new Runnable() {
         public void run() {
@@ -256,7 +257,60 @@ public final class VoiceLaunchService extends AccessibilityService {
         }
     }
     @Override public void onInterrupt() { cancel(); cancelMcp(); }
-    @Override public void onDestroy() { cancel(); cancelMcp(); instance = null; super.onDestroy(); }
+    @Override public void onDestroy() { cancel(); cancelMcp(); hidePocketMask(); instance = null; super.onDestroy(); }
+
+    static boolean isPocketMaskVisible() {
+        VoiceLaunchService service = instance;
+        return service != null && service.pocketMask != null;
+    }
+
+    static void setPocketMask(boolean visible) {
+        VoiceLaunchService service = instance;
+        if (service == null) return;
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            MAIN.post(() -> setPocketMask(visible));
+            return;
+        }
+        if (visible) service.showPocketMask(); else service.hidePocketMask();
+    }
+
+    private void showPocketMask() {
+        if (pocketMask != null || !ResidentService.isPocketActive()) return;
+        android.app.KeyguardManager keyguard = getSystemService(android.app.KeyguardManager.class);
+        // Never place a mask over secure keyguard or change authentication settings.
+        if (keyguard == null || keyguard.isKeyguardLocked() || keyguard.isDeviceLocked()) return;
+        android.view.WindowManager manager = getSystemService(android.view.WindowManager.class);
+        if (manager == null) return;
+        android.view.View mask = new android.view.View(this);
+        mask.setBackgroundColor(android.graphics.Color.BLACK);
+        mask.setContentDescription("Чёрный экран карманного режима. Долгое нажатие завершает режим.");
+        mask.setClickable(true);
+        mask.setOnLongClickListener(view -> {
+            ResidentService.stopPocket(this);
+            return true;
+        });
+        android.view.WindowManager.LayoutParams params = new android.view.WindowManager.LayoutParams(
+                android.view.WindowManager.LayoutParams.MATCH_PARENT,
+                android.view.WindowManager.LayoutParams.MATCH_PARENT,
+                android.view.WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | android.view.WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                android.graphics.PixelFormat.OPAQUE);
+        params.screenBrightness = 0.01f;
+        params.setTitle("Dasha pocket mask");
+        try { manager.addView(mask, params); pocketMask = mask; }
+        catch (RuntimeException ignored) { pocketMask = null; }
+    }
+
+    private void hidePocketMask() {
+        android.view.View mask = pocketMask;
+        pocketMask = null;
+        if (mask == null) return;
+        android.view.WindowManager manager = getSystemService(android.view.WindowManager.class);
+        if (manager != null) {
+            try { manager.removeViewImmediate(mask); } catch (RuntimeException ignored) {}
+        }
+    }
 
     private boolean attempt() {
         AccessibilityNodeInfo root = getRootInActiveWindow();
