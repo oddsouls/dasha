@@ -20,17 +20,18 @@ Owner-approved scope, 2026-12-23. The Android application and its own MCP server
 - Start/stop the existing pocket mode and report verified state without disabling normal Android security.
 
 ## Incremental device control
+- [ ] Add an authenticated `get_screenshot` MCP tool returning actual image content (MIME type, encoded image, dimensions and capture timestamp). Use the Android AccessibilityService screenshot API where supported and owner-enabled; do not capture authentication/secure windows or bypass FLAG_SECURE. Return an explicit error when capture is unavailable, rather than fabricating an image. Rate-limit and bound screenshot size; do not persist or log image data by default. A screenshot does not establish physical display brightness. Verify a fresh capture on the Vivo X300.
 - Open authorised apps by package, read foreground app and visible accessibility nodes, find unambiguous exact labels/resource IDs, tap/click/long-click, scroll, focus editable input, replace/append text without losing an existing draft, and copy/read clipboard where Android permits. Avoid hard-coded coordinates when a node is available. Verify the destination and current foreground app before actions.
 - Do not expose arbitrary shell or password/private authentication fields. All UI actions must be owner-authenticated, explicit and fail closed at the keyguard. Do not expose unprotected public device-control endpoints.
 - Supply actual operation results; do not claim a message was sent or a clipboard response was read until verified.
 
-### Telegram (Saved Messages)
+### Telegram (Saved Messages) — required, pending implementation
 1. Open Telegram (org.telegram.messenger), navigate to Saved Messages (Избранное), verify the destination.
 2. Locate and focus the actual message composer, insert the authorized text, verify the draft, tap Send once and verify the sent message.
 3. For ordinary short messages, read the visible text from the accessibility screen.
 4. For a long message, long-press the exact intended message, verify selection, tap the Copy icon, then read the complete clipboard; do not confuse this with forwarding or deleting.
 
-### Zhanna (Gemini)
+### Zhanna (Gemini) — required, pending implementation
 1. Open Gemini (com.google.android.apps.bard; visible UI may belong to com.google.android.googlequicksearchbox).
 2. Focus the actual composer, enter the authorized prompt, verify and send once.
 3. Wait until generation completes; scroll to the latest response if needed.
