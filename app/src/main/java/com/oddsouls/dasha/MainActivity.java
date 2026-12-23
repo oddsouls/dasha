@@ -217,9 +217,9 @@ public final class MainActivity extends Activity {
                 .setTitle("Локальное сопряжение")
                 .setMessage("http://127.0.0.1:" + NativeMcpServer.PORT + "/mcp\nAuthorization: Bearer " + token)
                 .setPositiveButton("Закрыть", null).create();
+        if (dialog.getWindow() == null) return;
+        dialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
         dialog.show();
-        if (dialog.getWindow() != null)
-            dialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
     }
 
     private void requestAssistantRole() {
