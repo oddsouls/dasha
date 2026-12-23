@@ -100,7 +100,20 @@ public final class MainActivity extends Activity {
                             appendLog("Плитку можно добавить вручную в настройках шторки.");
                     }));
         }
-        add(settings, "Открыть MCP вручную", v -> {
+        add(settings, "Встроенный MCP (тест): запустить", v -> {
+            boolean sent = ResidentService.startNativeMcp(this);
+            appendLog(sent ? "Запрос запуска встроенного MCP отправлен." : "Не удалось запустить фоновую службу.");
+            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() ->
+                    appendLog("Встроенный MCP: " + ResidentService.nativeMcpStatus()), 700);
+        });
+        add(settings, "Встроенный MCP: остановить", v -> {
+            boolean sent = ResidentService.stopNativeMcp(this);
+            appendLog(sent ? "Запрос остановки отправлен." : "Не удалось отправить запрос остановки.");
+        });
+        add(settings, "Встроенный MCP: состояние", v ->
+                appendLog("Встроенный MCP: " + ResidentService.nativeMcpStatus()));
+        add(settings, "Локальное сопряжение MCP", v -> showNativePairing());
+        add(settings, "Открыть внешний MCP (резерв)", v -> {
             Intent mcp = getPackageManager().getLaunchIntentForPackage(VoiceLaunchService.MCP);
             if (mcp != null) startActivity(mcp);
             else appendLog("MCP не установлен.");
@@ -194,6 +207,21 @@ public final class MainActivity extends Activity {
     }
 
     // The owner chooses the assistant in Android's own UI; never change the role silently.
+    private void showNativePairing() {
+        String token = ResidentService.nativePairingToken();
+        if (token == null) {
+            appendLog("Для сопряжения разблокируйте телефон и запустите встроенный MCP.");
+            return;
+        }
+        android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this)
+                .setTitle("Локальное сопряжение")
+                .setMessage("http://127.0.0.1:" + NativeMcpServer.PORT + "/mcp\nAuthorization: Bearer " + token)
+                .setPositiveButton("Закрыть", null).create();
+        dialog.show();
+        if (dialog.getWindow() != null)
+            dialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+    }
+
     private void requestAssistantRole() {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
