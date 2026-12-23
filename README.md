@@ -2,24 +2,22 @@
 
 Android launcher for ChatGPT voice and Android Remote Control MCP (AAR).
 
-- One tap requests notification permission when needed, starts Dasha's resident foreground service, then opens MCP. Once its Start Server action is dispatched, the launcher schedules the ChatGPT voice handoff without waiting for server/tunnel readiness. If MCP is already running, it hands off immediately. If MCP is unavailable, voice still has an independent fallback. Android allows only one visible foreground app, so the two UI actions must be ordered; the server and ChatGPT voice session are separate processes.
-- The accessibility service remains required for the proven voice button interaction. Tapping the ongoing Dasha notification opens the diagnostic menu without automatically relaunching the two apps.
-- Experimental button 7 tests LauncherApps voice shortcuts only if Android grants shortcut-host permission. It does not change the default launcher or assistant.
+Open Dasha to request ChatGPT voice first, then start Android Remote Control MCP. Tap the ongoing notification to open diagnostics. Switch modes using the notification action, the Dasha Quick Settings tile or the menu. The selection persists across reboots. Switching modes cancels pending steps and takes effect on the next launch.
+
+- **With Accessibility** (default) uses Dasha’s existing ChatGPT and MCP button automation. It waits for active voice controls or a bounded timeout before opening MCP, and checks for Stop Server before pressing Start Server. No Shizuku permission is needed.
+- **Without Accessibility** uses ChatGPT assistant intents and the voice link. Start Shizuku and authorize Dasha for automatic status checks and server startup. Dasha checks the two apps’ foreground services and uses the [MCP project's ADB start activity](https://github.com/danielealbano/android-remote-control-mcp/blob/main/app/src/main/AndroidManifest.xml) for a stopped server. Without Shizuku, Dasha requests voice and offers manual MCP access from the notification. A running service does not confirm voice audio or tunnel connectivity. ChatGPT entry points and service names can vary by version.
+- Dasha does not change Android accessibility settings. The MCP app has separate permissions for controlling the phone. Allow notifications for tray controls and enable background conversations in ChatGPT to continue talking while another app is open.
 
 ## Build and publish
 
-Run `bash build.sh` with JDK 17+ and Android SDK platform 35 plus build-tools installed. The APK is written to `assets/Dasha.apk`. Local debug builds without a configured key are development-only and must not be published as updates.
+Before **every build**, read the current `APK_VPS_UPLOAD.md` in `oddsouls/myapk` in full and follow it exactly. The local checkout is at `/home/osa/u/myapk`. See AGENTS.md. Complete SSH preflight, previous release comparison and signing checks before assigning the next unused version code.
 
-For updates, recover the original signing keystore and check its certificate SHA-256 against the old APK using `apksigner verify --print-certs old.apk`. The private key cannot be recovered from the APK itself. Store the key securely with a backup; never commit the keystore or passwords. Configure the repository's Actions secrets:
+Dasha uses package `com.oddsouls.dasha` on Android 8.0 and later. The current signing certificate SHA-256 is `158ebf79c46a674bd83f298c12e8d69952a12b1d1f94e7c6a74800e53edb4658`, verified against release dasha-f45c75bd6079. The old branch asset v4 has a different signer. Never uninstall an existing app automatically or regenerate the signing key.
 
-- `DASHA_DEBUG_KEYSTORE_B64`: base64 of the original keystore.
-- `DASHA_KEYSTORE_PASSWORD`, `DASHA_KEY_ALIAS`, `DASHA_KEY_PASSWORD`: matching credentials.
-- `DASHA_SIGNER_SHA256`: certificate SHA-256 fingerprint expected on the installed APK.
+Use JDK 17, Gradle 8.9 or compatible, SDK 35 and build-tools 35.0.0. The workstation key and password are stored privately under `~/.local/share/dasha-signing`. External signing uses DASHA_KEYSTORE, DASHA_KEYSTORE_PASSWORD, DASHA_KEY_ALIAS and DASHA_KEY_PASSWORD. Keep all credentials outside Git.
 
-For the one-time migration to a new permanent key when no original key exists, run `bash setup-signing.sh` on a trusted Linux machine with `gh`, JDK 17+ and OpenSSL, authenticated to GitHub with repository secret-write permissions. The script reuses its local key on subsequent runs, refuses to replace an already configured key when the local backup is missing, stores credentials as Actions secrets, and starts the build. Back up the entire `~/.local/share/dasha-signing` directory securely before relying on future updates.
-
-CI refuses to publish if any secret is missing or the actual APK signer differs from the expected fingerprint. If the original private key cannot be recovered, arrange an authorized one-time migration (export data if needed, uninstall old app, install with a new persistent key) and use that key for future updates. Do not silently uninstall or alter the application ID. Use the version-specific release APK link, not the stale branch asset.
+After assigning the version, run `bash build.sh` for the signed release. Run `bash build-and-publish.sh` to publish the already built APK over SSH. It checks the package, version and signer and verifies both files in the Dasha directory on VDSina. To retry a transfer use the same verified file without rebuilding.
 
 ## Device test
 
-Install the newly built APK on Vivo X300, enable Dasha's accessibility and notifications, finish any active ChatGPT voice session, then launch 女助手 once. Confirm both the MCP server and voice are operational independently, and check the ongoing notification. See TODO.md for the full verification list. The code changes have not yet been device-tested.
+On Vivo X300, test both modes with voice and MCP stopped and already running. Check the notification, tile and persisted mode after restarting. See TODO.md for the device checklist.

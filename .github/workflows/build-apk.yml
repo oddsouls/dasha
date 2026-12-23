@@ -1,19 +1,43 @@
 name: Build Dasha APK
 on:
-  push:
-    branches: [main]
-    paths-ignore:
-      - diagnostics/ubuntu-last-run.txt
   workflow_dispatch:
+    inputs:
+      checked_version:
+        description: "Unused versionCode after reading oddsouls/myapk APK_VPS_UPLOAD.md and completing all preflight and signing checks"
+        required: true
+        type: string
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   apk:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Check release version and VDSina access
+        env:
+          CHECKED_VERSION: ${{ inputs.checked_version }}
+          APK_VPS_SSH_KEY: ${{ secrets.APK_VPS_SSH_KEY }}
+          APK_VPS_KNOWN_HOSTS: ${{ secrets.APK_VPS_KNOWN_HOSTS }}
+          APK_VPS_HOST: 195.58.56.194
+          APK_VPS_USER: root
+          APK_VPS_PORT: 22
+          APK_VPS_DIR: /var/www/oddsouls/download
+        run: |
+          set -euo pipefail
+          code="$(awk '/versionCode / {print $2}' app/build.gradle)"
+          [[ "$code" =~ ^[1-9][0-9]*$ && "$code" == "$CHECKED_VERSION" ]]
+          umask 077
+          install -d -m 700 ~/.ssh
+          export APK_VPS_SSH_KEY_FILE="$(mktemp)"
+          trap 'rm -f "$APK_VPS_SSH_KEY_FILE"' EXIT
+          printf '%s\n' "$APK_VPS_SSH_KEY" > "$APK_VPS_SSH_KEY_FILE"
+          printf '%s\n' "$APK_VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+          ssh -o StrictHostKeyChecking=yes -o BatchMode=yes -o IdentitiesOnly=yes -i "$APK_VPS_SSH_KEY_FILE" -p "$APK_VPS_PORT" "$APK_VPS_USER@$APK_VPS_HOST" \
+            "test \$(id -un) = root && cd '$APK_VPS_DIR' && test -w . && test ! -e Dasha/Dasha-v$code.apk && echo 'SSH доступен'"
+          echo "RELEASE_APK=app/build/outputs/apk/release/Dasha-v$code.apk" >> "$GITHUB_ENV"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -44,7 +68,7 @@ jobs:
           trap 'rm -f -- "$DASHA_KEYSTORE"' EXIT
           printf '%s' "$KEY_B64" | base64 --decode > "$DASHA_KEYSTORE"
           bash build.sh
-          report="$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs assets/Dasha.apk)"
+          report="$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$RELEASE_APK")"
           actual="$(printf '%s\n' "$report" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr -d '[:space:]:' | tr '[:upper:]' '[:lower:]')"
           expected="$(printf '%s' "$EXPECTED_SIGNER" | tr -d '[:space:]:' | tr '[:upper:]' '[:lower:]')"
           if ! [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || [ "$actual" != "$expected" ]; then
@@ -55,13 +79,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: dasha-apk
-          path: assets/Dasha.apk
+          path: ${{ env.RELEASE_APK }}
           if-no-files-found: error
-
-      - name: Publish APK for direct download
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          tag="dasha-${GITHUB_SHA::12}"
-          version="$(sed -n "s/.*versionName '\([^']*\)'.*/\1/p" app/build.gradle)"
-          gh release create "$tag" assets/Dasha.apk --title "Dasha $version ($tag)" --notes "APK signed with the configured persistent key and verified against the expected certificate fingerprint." --latest

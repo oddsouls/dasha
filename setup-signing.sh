@@ -87,7 +87,5 @@ printf '%s' "$fingerprint" | gh secret set DASHA_SIGNER_SHA256 --repo "$repo"
 unset DASHA_LOCAL_PASS
 echo "Signing configured. Certificate SHA-256: $fingerprint"
 echo "Keep a secure offline backup of BOTH files in $dir. Never commit or share the private key or password."
-stage="dispatch_build"
-gh workflow run build-apk.yml --repo "$repo" --ref main
-stage="build_dispatched"
-echo "Build requested. Install this signed APK once after removing the incompatible old app."
+stage="signing_configured"
+echo "Read the current oddsouls/myapk APK_VPS_UPLOAD.md and complete the release checks before building."

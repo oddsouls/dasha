@@ -63,24 +63,48 @@ public final class ResidentService extends Service {
         super.onCreate();
         NotificationManager nm = getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Даша работает", NotificationManager.IMPORTANCE_LOW));
+        current = this;
         startForeground(10, notification());
         IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_OFF);
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(screenReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(screenReceiver, filter);
         screenReceiverRegistered = true;
     }
+
+    private static ResidentService current;
+    private static String detail = "";
+
+    static void report(String text) {
+        detail = text;
+        if (current != null) current.refreshNotification();
+    }
+
     private Notification notification() {
+        boolean enabled = ModeTile.usesAccessibility(this);
         Intent open = new Intent(this, MainActivity.class);
         open.setAction("com.oddsouls.dasha.SHOW_MENU");
         open.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent pending = PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        Intent change = new Intent(this, ResidentService.class).setAction(enabled ? "DIRECT" : "ACCESS");
+        PendingIntent toggle = PendingIntent.getService(this, 1, change, PendingIntent.FLAG_IMMUTABLE);
+        String text = detail.isEmpty() ? "Открыть меню" : detail;
+        if (pocketActive) {
+            text = "Карманный режим · " + (sessionMinutes == 0 ? "бессрочно" : sessionMinutes + " мин") + "\n" + text;
+        }
         Notification.Builder builder = new Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_dasha_notification)
-            .setContentTitle("Даша")
-            .setContentText(pocketActive ? ("Карманный режим · " + (sessionMinutes == 0 ? "бессрочно" : sessionMinutes + " мин") + " · остановить в меню") : "Фоновая служба · открыть меню")
+            .setContentTitle("Даша · " + ModeTile.label(enabled))
+            .setContentText(text)
+            .setStyle(new Notification.BigTextStyle().bigText(text))
+            .addAction(new Notification.Action.Builder((android.graphics.drawable.Icon) null, ModeTile.label(!enabled), toggle).build())
             .setContentIntent(pending)
             .setOnlyAlertOnce(true)
             .setOngoing(true);
+        Intent mcp = getPackageManager().getLaunchIntentForPackage(VoiceLaunchService.MCP);
+        if (mcp != null) {
+            PendingIntent manual = PendingIntent.getActivity(this, 2, mcp, PendingIntent.FLAG_IMMUTABLE);
+            builder.addAction(new Notification.Action.Builder((android.graphics.drawable.Icon) null, "Открыть MCP", manual).build());
+        }
         if (pocketActive) {
             Intent stop = new Intent(this, ResidentService.class).setAction(STOP_POCKET);
             PendingIntent stopPending = PendingIntent.getService(this, 1, stop, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
@@ -147,9 +171,13 @@ public final class ResidentService extends Service {
         String action = intent == null ? null : intent.getAction();
         if (START_POCKET.equals(action)) startPocketMode(intent.getIntExtra(EXTRA_MINUTES, 0));
         else if (STOP_POCKET.equals(action)) stopPocketMode();
+        if ("ACCESS".equals(action) || "DIRECT".equals(action)) {
+            ModeTile.select(this, "ACCESS".equals(action));
+        }
         return START_STICKY;
     }
     @Override public void onDestroy() {
+        current = null;
         releaseLocks();
         if (screenReceiverRegistered) {
             unregisterReceiver(screenReceiver);

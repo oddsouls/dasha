@@ -2,7 +2,6 @@ package com.oddsouls.dasha;
 
 import android.accessibilityservice.AccessibilityService;
 import android.content.Intent;
-import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -11,34 +10,49 @@ import android.view.accessibility.AccessibilityNodeInfo;
 
 public final class VoiceLaunchService extends AccessibilityService {
     private static final String CHATGPT = "com.openai.chatgpt";
-    private static final String MCP = "com.danielealbano.androidremotecontrolmcp";
+    static final String MCP = "com.danielealbano.androidremotecontrolmcp";
     private static long mcpDeadline;
     private static boolean mcpClicked;
     private static int mcpAttempts;
     private static int voiceAttempts;
-    private static boolean mcpVerified;
+    private static boolean followWithMcp;
+    private static boolean voiceConfirmed;
     private static String mcpLog = "";
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static volatile VoiceLaunchService instance;
     private static volatile long deadline;
     private final Runnable retry = new Runnable() {
         public void run() {
-            if (voiceAlreadyActive()) { deadline = 0; mcpLog += "\nVoice mode confirmed."; return; }
-            if (SystemClock.uptimeMillis() >= deadline || voiceAttempts >= 5) { deadline = 0; mcpLog += "\nERROR: voice mode not confirmed after five attempts."; return; }
+            if (deadline == 0 || !ModeTile.usesAccessibility(VoiceLaunchService.this)) return;
+            if (voiceAlreadyActive()) { finishVoice(true); return; }
+            if (SystemClock.uptimeMillis() >= deadline || voiceAttempts >= 5) { finishVoice(false); return; }
             if (attempt()) { voiceAttempts++; mcpLog += "\nVoice activation requested (" + voiceAttempts + "/5)."; }
             MAIN.postDelayed(this, 600);
         }
     };
 
-    // Only one Android app can be foreground. Once the Start Server action is
-    // dispatched, AAR runs its own background service and voice starts independently.
+    private void finishVoice(boolean active) {
+        voiceConfirmed = active;
+        boolean next = followWithMcp;
+        cancel();
+        String result = active ? "Голос ChatGPT активен." : "Голос не подтверждён.";
+        mcpLog += "\n" + result;
+        ResidentService.report(result);
+        if (!next) return;
+        Intent mcp = getPackageManager().getLaunchIntentForPackage(MCP);
+        if (mcp == null) { failMcp("Приложение MCP не найдено."); return; }
+        armMcp();
+        try { startActivity(mcp.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); }
+        catch (RuntimeException e) { failMcp("Не удалось открыть MCP."); }
+    }
+
     private final Runnable mcpRetry = new Runnable() {
         public void run() {
-            if (mcpDeadline == 0) return;
+            if (mcpDeadline == 0 || !ModeTile.usesAccessibility(VoiceLaunchService.this)) return;
             if (mcpClicked) {
                 AccessibilityNodeInfo check = getRootInActiveWindow();
                 if (check != null) {
-                    try { if (MCP.contentEquals(String.valueOf(check.getPackageName())) && hasLabel(check, false)) { mcpVerified = true; finishMcp("MCP running confirmed by Stop Server control."); return; } }
+                    try { if (MCP.contentEquals(String.valueOf(check.getPackageName())) && hasLabel(check, false)) { finishMcp("Сервер MCP запущен."); return; } }
                     finally { check.recycle(); }
                 }
                 if (SystemClock.uptimeMillis() >= mcpDeadline) { mcpClicked = false; mcpDeadline = SystemClock.uptimeMillis() + 4000; mcpLog += "\nMCP confirmation timeout; retrying."; }
@@ -54,15 +68,14 @@ public final class VoiceLaunchService extends AccessibilityService {
                 try {
                     if (MCP.contentEquals(root.getPackageName() == null ? "" : root.getPackageName())) {
                         if (hasLabel(root, false)) {
-                            mcpVerified = true;
-                            finishMcp("MCP already running (Stop Server visible).");
+                            finishMcp("Сервер MCP уже работает.");
                             return;
                         }
                         if (mcpAttempts >= 5) { failMcp("MCP start failed after five attempts."); return; }
                         if (clickStart(root)) {
                             mcpAttempts++;
                             mcpClicked = true;
-                            mcpLog += "\nStart Server clicked. Voice handoff scheduled.";
+                            mcpLog += "\nStart Server clicked.";
                             // Give AAR's activity a brief chance to start its service,
                             // but never wait for the full server/tunnel handshake.
                             MAIN.postDelayed(this, 650);
@@ -78,7 +91,11 @@ public final class VoiceLaunchService extends AccessibilityService {
     private void finishMcp(String reason) {
         cancelMcp();
         mcpLog += "\n" + reason;
-        // Voice was requested first; never reopen it after MCP confirmation.
+        ResidentService.report((voiceConfirmed ? "Голос активен. " : "Голос не подтверждён. ") + reason);
+    }
+
+    static void voiceUnavailable() {
+        if (instance != null) instance.finishVoice(false);
     }
 
     static boolean voiceAlreadyActive() {
@@ -106,15 +123,14 @@ public final class VoiceLaunchService extends AccessibilityService {
         return false;
     }
     static String mcpLog() { return mcpLog; }
-    static boolean mcpBusy() { return mcpDeadline > 0; }
+    static boolean busy() { return deadline > 0 || mcpDeadline > 0; }
     static void armMcp() {
         VoiceLaunchService service = instance;
         if (service == null) return;
         cancel();
         MAIN.removeCallbacks(service.mcpRetry);
-        mcpLog = "2. Открываю Android Remote Control MCP после ChatGPT; Shizuku не нужен.";
+        mcpLog += "\n2. Открываю Android Remote Control MCP после ChatGPT; Shizuku не нужен.";
         mcpClicked = false;
-        mcpVerified = false;
         mcpAttempts = 0;
         voiceAttempts = 0;
         mcpDeadline = SystemClock.uptimeMillis() + 8000;
@@ -127,6 +143,7 @@ public final class VoiceLaunchService extends AccessibilityService {
     private void failMcp(String reason) {
         cancelMcp();
         mcpLog += "\nОШИБКА: " + reason;
+        ResidentService.report(reason);
         // Return only from the two apps the user explicitly asked this service to control.
         AccessibilityNodeInfo root = getRootInActiveWindow();
         boolean ownFlow = false;
@@ -186,7 +203,10 @@ public final class VoiceLaunchService extends AccessibilityService {
         return false;
     }
     static boolean available() { return instance != null; }
-    static void arm() {
+    static void arm(boolean both) {
+        ResidentService.report("Проверяю голос ChatGPT…");
+        followWithMcp = both;
+        mcpLog = "Проверяю голос ChatGPT.";
         VoiceLaunchService service = instance;
         if (service == null) return;
         voiceAttempts = 0;
@@ -195,15 +215,15 @@ public final class VoiceLaunchService extends AccessibilityService {
         MAIN.postDelayed(service.retry, 250);
     }
     static void cancel() {
+        followWithMcp = false;
         deadline = 0;
         VoiceLaunchService service = instance;
         if (service != null) MAIN.removeCallbacks(service.retry);
     }
     @Override protected void onServiceConnected() { instance = this; }
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
-        if (deadline > SystemClock.uptimeMillis() && CHATGPT.contentEquals(event.getPackageName() == null ? "" : event.getPackageName())) {
-            MAIN.removeCallbacks(retry);
-            MAIN.postDelayed(retry, 150);
+        if (deadline > SystemClock.uptimeMillis() && ModeTile.usesAccessibility(this) && CHATGPT.contentEquals(event.getPackageName() == null ? "" : event.getPackageName())) {
+            if (voiceAlreadyActive()) finishVoice(true);
         }
     }
     @Override public void onInterrupt() { cancel(); cancelMcp(); }

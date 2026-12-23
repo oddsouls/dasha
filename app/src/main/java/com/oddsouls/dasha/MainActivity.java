@@ -32,6 +32,7 @@ public final class MainActivity extends Activity {
     private static final String ASSIST_PROXY = "com.openai.feature.assistant.impl.AssistantProxyActivity";
     private static final String VOICE_URL = "https://chatgpt.com/voice";
     private TextView status;
+    private Button mode;
     private String launchDiagnostics = "";
     private static final int REQUEST_NOTIFICATIONS = 17;
     private boolean autoStartPending;
@@ -60,7 +61,32 @@ public final class MainActivity extends Activity {
             ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
             clipboard.setPrimaryClip(ClipData.newPlainText("Dasha launch diagnostics", status.getText()));
         });
-        add(root, "Запустить MCP и голос", v -> startBoth());
+        mode = new Button(this);
+        mode.setAllCaps(false);
+        mode.setOnClickListener(v -> {
+            waitingForAccessibility = false;
+            ModeTile.select(this, !ModeTile.usesAccessibility(this));
+            updateMode();
+        });
+        root.addView(mode);
+        updateMode();
+        if (Build.VERSION.SDK_INT >= 33) {
+            add(root, "Добавить плитку в шторку", v ->
+                getSystemService(android.app.StatusBarManager.class).requestAddTileService(
+                    new ComponentName(this, ModeTile.class), "Даша",
+                    android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_dasha_notification),
+                    getMainExecutor(), result -> {
+                        if (result != android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED
+                                && result != android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED)
+                            appendLog("Плитку можно добавить вручную в настройках шторки.");
+                    }));
+        }
+        add(root, "Открыть MCP вручную", v -> {
+            Intent mcp = getPackageManager().getLaunchIntentForPackage(VoiceLaunchService.MCP);
+            if (mcp != null) startActivity(mcp);
+            else appendLog("MCP не установлен.");
+        });
+        add(root, "Запустить голос и MCP", v -> startBoth());
         final int[] pocketDurations = {0, 15, 30, 60, 120, 240};
         final String[] pocketLabels = {"Бессрочно", "15 минут", "30 минут", "1 час", "2 часа", "4 часа"};
         TextView pocketLabel = new TextView(this);
@@ -103,7 +129,7 @@ public final class MainActivity extends Activity {
             launch(i, "GEMINI");
         });
         add(root, "7. Ярлык Voice (LauncherApps, эксперимент)", v -> launchVoiceShortcut());
-        add(root, "0. Только голос (проверенный запуск)", v -> launchVoice());
+        add(root, "0. Только голос", v -> launchVoice());
         add(root, "1. Голос ChatGPT (ссылка в приложение)", v -> {
             Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(VOICE_URL));
             i.setPackage(CHATGPT);
@@ -133,7 +159,7 @@ public final class MainActivity extends Activity {
             waitingForAccessibility = state.getBoolean("waitingForAccessibility");
             notificationRequestPending = state.getBoolean("notificationRequestPending");
         }
-        if (isMenuIntent(getIntent())) appendLog(VoiceLaunchService.mcpLog());
+        if (isMenuIntent(getIntent()) && ModeTile.usesAccessibility(this)) appendLog(VoiceLaunchService.mcpLog());
         root.post(this::prepareNotificationAndLaunch);
     }
 
@@ -213,59 +239,69 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void appendLog(String line) {
+    void appendLog(String line) {
         status.append("\n" + line);
     }
 
+    private void updateMode() {
+        mode.setText("Режим · " + ModeTile.label(ModeTile.usesAccessibility(this)) + " (сменить)");
+    }
+
+    boolean requestVoice() {
+        Intent assist = new Intent(Intent.ACTION_ASSIST).setPackage(CHATGPT);
+        if (launch(assist, "ChatGPT Assistant")) return true;
+        Intent assistant = new Intent().setComponent(new ComponentName(CHATGPT,
+                "com.openai.voice.assistant.AssistantActivity"));
+        if (launch(assistant, "AssistantActivity")) return true;
+        Intent proxy = new Intent(Intent.ACTION_ASSIST).setComponent(new ComponentName(CHATGPT, ASSIST_PROXY));
+        if (launch(proxy, "AssistantProxy")) return true;
+        return launch(new Intent(Intent.ACTION_VIEW, Uri.parse(VOICE_URL)).setPackage(CHATGPT), "Voice");
+    }
+
     private void startBoth() {
-        if (VoiceLaunchService.mcpBusy()) return;
+        if (VoiceLaunchService.busy()) return;
         status.setText(launchDiagnostics + "\nСначала запускаю голос ChatGPT, затем MCP.");
+        if (!ModeTile.usesAccessibility(this)) {
+            DirectLaunch.start(this);
+            return;
+        }
         if (!VoiceLaunchService.available()) {
-            appendLog("ОШИБКА: включи Даша — запуск голоса в специальных возможностях.");
+            ResidentService.report("Включи службу Даши в специальных возможностях или смени режим.");
+            appendLog("Включи службу Даши в специальных возможностях.");
             waitingForAccessibility = true;
             startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS));
             return;
         }
-        Intent mcp = getPackageManager().getLaunchIntentForPackage("com.danielealbano.androidremotecontrolmcp");
-        if (mcp == null) { appendLog("ОШИБКА: приложение MCP не найдено."); return; }
-        if (!VoiceLaunchService.voiceAlreadyActive()) {
-            VoiceLaunchService.arm();
-            Intent voice = new Intent(Intent.ACTION_VIEW, Uri.parse(VOICE_URL));
-            voice.setPackage(CHATGPT);
-            if (!launch(voice, "VOICE_FIRST")) {
-                VoiceLaunchService.cancel();
-                appendLog("ОШИБКА: запрос запуска ChatGPT не отправлен.");
-                return;
-            }
-        } else appendLog("Голосовой режим уже открыт.");
-        // Dispatch MCP after the ChatGPT launch request, without waiting for voice startup.
-        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
-            if (!VoiceLaunchService.available()) return;
-            VoiceLaunchService.armMcp();
-            if (!launch(mcp, "MCP_SECOND")) {
-                VoiceLaunchService.cancelMcp();
-                appendLog("ОШИБКА: MCP не открылся.");
-            }
-        }, 1200);
+        waitingForAccessibility = false;
+        VoiceLaunchService.arm(true);
+        Intent voice = new Intent(Intent.ACTION_VIEW, Uri.parse(VOICE_URL)).setPackage(CHATGPT);
+        if (!launch(voice, "VOICE_FIRST") && !requestVoice()) VoiceLaunchService.voiceUnavailable();
     }
 
     @Override protected void onResume() {
         super.onResume();
-        if (status != null && !VoiceLaunchService.mcpLog().isEmpty()) appendLog(VoiceLaunchService.mcpLog());
+        updateMode();
+        if (!ModeTile.usesAccessibility(this)) waitingForAccessibility = false;
         if (waitingForAccessibility && VoiceLaunchService.available()) {
             waitingForAccessibility = false;
             startBoth();
         }
     }
 
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (focused && mode != null) updateMode();
+    }
+
     private void launchVoice() {
+        if (!ModeTile.usesAccessibility(this)) { requestVoice(); return; }
         if (!VoiceLaunchService.available()) {
             appendLog("Разреши Даша — запуск голоса в специальных возможностях.");
             startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS));
             return;
         }
         VoiceLaunchService.cancelMcp();
-        VoiceLaunchService.arm();
+        VoiceLaunchService.arm(false);
         Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(VOICE_URL));
         i.setPackage(CHATGPT);
         if (!launch(i, "VOICE_AUTO")) VoiceLaunchService.cancel();
@@ -276,8 +312,15 @@ public final class MainActivity extends Activity {
         setIntent(intent);
         launchDiagnostics = describeIncomingIntent(intent);
         if (status == null) return;
-        if (isMenuIntent(intent)) appendLog(VoiceLaunchService.mcpLog());
-        else if (!VoiceLaunchService.mcpBusy()) startBoth();
+        if (isMenuIntent(intent)) {
+            waitingForAccessibility = false;
+            updateMode();
+            if (ModeTile.usesAccessibility(this)) appendLog(VoiceLaunchService.mcpLog());
+        }
+        else if (!notificationRequestPending) {
+            autoStartPending = true;
+            finishPreparation();
+        }
     }
 
     private String describeIncomingIntent(Intent intent) {
