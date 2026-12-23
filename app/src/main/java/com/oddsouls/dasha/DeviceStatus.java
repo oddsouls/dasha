@@ -28,12 +28,7 @@ final class DeviceStatus {
         JSONObject result = new JSONObject();
         long sampleUnixMs = System.currentTimeMillis();
         result.put("sampleUnixMs", sampleUnixMs);
-        ZonedDateTime local = Instant.ofEpochMilli(sampleUnixMs).atZone(ZoneId.systemDefault());
-        result.put("deviceTime", new JSONObject()
-                .put("unixMs", sampleUnixMs)
-                .put("localIso", local.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME))
-                .put("zoneId", local.getZone().getId())
-                .put("utcOffset", local.getOffset().getId()));
+        result.put("deviceTime", timeStatus(sampleUnixMs));
         result.put("displayState", stateName(state));
         result.put("displayStateCode", display == null ? JSONObject.NULL : state);
         result.put("displayReportedOff", state == Display.STATE_UNKNOWN ? JSONObject.NULL : state == Display.STATE_OFF);
@@ -49,7 +44,15 @@ final class DeviceStatus {
     }
 
     /** BatteryManager values can be absent or unsupported on a particular fuel gauge. */
-    private static JSONObject batteryStatus(Context context) throws JSONException {
+    static JSONObject timeStatus(long sampleUnixMs) throws JSONException {
+        ZonedDateTime local = Instant.ofEpochMilli(sampleUnixMs).atZone(ZoneId.systemDefault());
+        return new JSONObject().put("unixMs", sampleUnixMs)
+                .put("localIso", local.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME))
+                .put("zoneId", local.getZone().getId())
+                .put("utcOffset", local.getOffset().getId());
+    }
+
+    static JSONObject batteryStatus(Context context) throws JSONException {
         JSONObject battery = new JSONObject();
         battery.put("available", false);
         BatteryManager bm = context.getSystemService(BatteryManager.class);
