@@ -3,6 +3,8 @@ package com.oddsouls.dasha;
 import android.app.Activity;
 import android.Manifest;
 import android.app.NotificationManager;
+import android.app.role.RoleManager;
+import android.provider.Settings;
 import android.os.Build;
 import android.content.pm.LauncherApps;
 import android.content.pm.ShortcutInfo;
@@ -32,6 +34,9 @@ public final class MainActivity extends Activity {
     private static final String ASSIST_PROXY = "com.openai.feature.assistant.impl.AssistantProxyActivity";
     private static final String VOICE_URL = "https://chatgpt.com/voice";
     private TextView status;
+    private TextView assistantStatus;
+    private static final String LAST_ASSISTANT_ACTION = "lastAssistantAction";
+    private static final String LAST_ASSISTANT_TIME = "lastAssistantTime";
     private android.widget.RadioGroup priority;
     private android.widget.RadioButton accessibility;
     private android.widget.RadioButton shizuku;
@@ -55,6 +60,7 @@ public final class MainActivity extends Activity {
         root.addView(heading);
         status = new TextView(this);
         launchDiagnostics = describeIncomingIntent(getIntent());
+        recordAssistantInvocation(getIntent());
         status.setText("Запуск MCP и голоса выполняется автоматически.");
         status.setTextSize(16);
         status.setTextColor(Color.DKGRAY);
@@ -99,6 +105,12 @@ public final class MainActivity extends Activity {
             if (mcp != null) startActivity(mcp);
             else appendLog("MCP не установлен.");
         });
+        add(settings, "Назначить Дашу голосовым помощником (тест)", v -> requestAssistantRole());
+        assistantStatus = new TextView(this);
+        assistantStatus.setTextColor(Color.DKGRAY);
+        assistantStatus.setTextSize(14);
+        settings.addView(assistantStatus);
+        updateAssistantStatus();
         final int[] pocketDurations = {0, 15, 30, 60, 120, 240};
         final String[] pocketLabels = {"Бессрочно", "15 минут", "30 минут", "1 час", "2 часа", "4 часа"};
         TextView pocketLabel = new TextView(this);
@@ -179,6 +191,51 @@ public final class MainActivity extends Activity {
         }
         if (isMenuIntent(getIntent()) && ModeTile.usesAccessibility(this)) appendLog(VoiceLaunchService.mcpLog());
         root.post(this::prepareNotificationAndLaunch);
+    }
+
+    // The owner chooses the assistant in Android's own UI; never change the role silently.
+    private void requestAssistantRole() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                RoleManager roleManager = getSystemService(RoleManager.class);
+                if (roleManager != null && roleManager.isRoleAvailable(RoleManager.ROLE_ASSISTANT)
+                        && !roleManager.isRoleHeld(RoleManager.ROLE_ASSISTANT)) {
+                    startActivityForResult(roleManager.createRequestRoleIntent(RoleManager.ROLE_ASSISTANT), 18);
+                    return;
+                }
+            }
+            // Also lets the owner restore BlueLM or choose None after the test.
+            startActivity(new Intent(Settings.ACTION_VOICE_INPUT_SETTINGS));
+        } catch (RuntimeException e) {
+            appendLog("Не удалось открыть выбор помощника: " + e.getClass().getSimpleName());
+        }
+    }
+
+    private void recordAssistantInvocation(Intent intent) {
+        if (intent == null) return;
+        String action = intent.getAction();
+        if (!Intent.ACTION_ASSIST.equals(action) && !Intent.ACTION_VOICE_COMMAND.equals(action)) return;
+        // Only record the action and receipt time; never inspect assistant extras or voice content.
+        getPreferences(MODE_PRIVATE).edit()
+                .putString(LAST_ASSISTANT_ACTION, action)
+                .putLong(LAST_ASSISTANT_TIME, System.currentTimeMillis()).apply();
+    }
+
+    private void updateAssistantStatus() {
+        if (assistantStatus == null) return;
+        String role = "Статус назначения доступен в системных настройках.";
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            RoleManager manager = getSystemService(RoleManager.class);
+            if (manager != null && manager.isRoleAvailable(RoleManager.ROLE_ASSISTANT))
+                role = manager.isRoleHeld(RoleManager.ROLE_ASSISTANT)
+                        ? "Даша — системный помощник." : "Даша не назначена системным помощником.";
+        }
+        String action = getPreferences(MODE_PRIVATE).getString(LAST_ASSISTANT_ACTION, null);
+        long time = getPreferences(MODE_PRIVATE).getLong(LAST_ASSISTANT_TIME, 0);
+        String event = action == null ? "Вызовы помощника пока не получены."
+                : "Последний вызов: " + action + " — "
+                + java.text.DateFormat.getDateTimeInstance().format(new java.util.Date(time));
+        assistantStatus.setText(role + "\n" + event);
     }
 
     private boolean isMenuIntent(Intent intent) {
@@ -299,6 +356,7 @@ public final class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         updateMode();
+        updateAssistantStatus();
         if (!ModeTile.usesAccessibility(this)) waitingForAccessibility = false;
         if (waitingForAccessibility && VoiceLaunchService.available()) {
             waitingForAccessibility = false;
@@ -329,6 +387,8 @@ public final class MainActivity extends Activity {
         super.onNewIntent(intent);
         setIntent(intent);
         launchDiagnostics = describeIncomingIntent(intent);
+        recordAssistantInvocation(intent);
+        updateAssistantStatus();
         if (status == null) return;
         if (isMenuIntent(intent)) {
             waitingForAccessibility = false;
