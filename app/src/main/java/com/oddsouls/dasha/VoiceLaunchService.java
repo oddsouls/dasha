@@ -41,11 +41,10 @@ public final class VoiceLaunchService extends AccessibilityService {
         mcpLog += "\n" + result;
         ResidentService.report(result);
         if (!next) return;
-        Intent mcp = getPackageManager().getLaunchIntentForPackage(MCP);
-        if (mcp == null) { failMcp("Приложение MCP не найдено."); return; }
-        armMcp();
-        try { startActivity(mcp.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); }
-        catch (RuntimeException e) { failMcp("Не удалось открыть MCP."); }
+        if (!ResidentService.ensureNativeMcp(this)) {
+            mcpLog += "\nНе удалось отправить запрос запуска встроенного MCP.";
+            ResidentService.report(result + " Не удалось запустить встроенный MCP.");
+        }
     }
 
     private final Runnable mcpRetry = new Runnable() {
