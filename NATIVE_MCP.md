@@ -1,9 +1,15 @@
-# Dasha MCP (embedded in Panda)
+# Dasha — native MCP and voice launcher
 
-Owner-approved scope, 2026-12-23. The server is named **Dasha**, while the Android launcher is Panda (package com.oddsouls.dasha). Replace the external Android Remote Control MCP gradually, with independent end-to-end verification before disabling/uninstalling the old app. Do not lose the working voice or remote-control connection.
+Owner-approved scope, 2026-12-23. The Android application and its own MCP server are both named **Dasha** (package com.oddsouls.dasha). Panda is no longer a product name. Replace the external Android Remote Control MCP gradually, with independent end-to-end verification before disabling/uninstalling the old app. Do not lose the working voice or remote-control connection.
+
+## Startup contract — highest priority
+1. The owner launches Dasha.
+2. Dasha starts ChatGPT voice (or confirms its existing session), followed by Dasha's own MCP server. The server stays available in the resident foreground service; the notification tray shows actual readiness and provides a stop/recovery control.
+3. Do not automatically open Telegram or Gemini. The assistant independently opens either through Dasha MCP when the owner asks. They are tools, not startup prerequisites.
+4. Check remote connectivity from ChatGPT separately from local service readiness. The external server is only a temporary migration fallback, not part of the target startup.
 
 ## First milestone
-- Run a native MCP server inside Panda's foreground resident service; avoid a second Android app. Start/stop explicitly, report actual readiness, authenticate every request, keep credentials out of Git and logs. A local endpoint is not yet a remotely connected ChatGPT MCP server: provide an authenticated encrypted relay and verify connection separately.
+- Run a native MCP server inside Dasha's foreground resident service; avoid a second Android app. Start/stop explicitly, report actual readiness, authenticate every request, keep credentials out of Git and logs. A local endpoint is not yet a remotely connected ChatGPT MCP server: provide an authenticated encrypted relay and verify connection separately.
 - Read TYPE_PROXIMITY through Android SensorManager: report sensor availability, near/far/unknown, distance and maximum range, and timestamp. Never infer physical pocket placement from proximity alone.
 - Read pocket-mode active/inactive and screen interactive/keyguard state. Distinguish proximity-blanked display from device lock and do not bypass the lock screen.
 - Start/stop the existing pocket mode and report verified state without disabling normal Android security.
@@ -24,7 +30,7 @@ Owner-approved scope, 2026-12-23. The server is named **Dasha**, while the Andro
 2. Focus the actual composer, enter the authorized prompt, verify and send once.
 3. Wait until generation completes; scroll to the latest response if needed.
 4. Tap Copy on the newest response, then read the entire clipboard. This is the normal path for long multi-paragraph responses; do not reconstruct from truncated UI nodes or create a public share link.
-5. The current Android clipboard restrictions may require bringing the MCP host app to the foreground before reading. Verify this with Panda on Vivo X300; preserve the complete response, including line breaks.
+5. The current Android clipboard restrictions may require bringing the MCP host app to the foreground before reading. Verify this with Dasha on Vivo X300; preserve the complete response, including line breaks.
 
 ## Acceptance
 - Test real uncovered/covered proximity readings on Vivo X300 while voice remains active.
