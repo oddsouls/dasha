@@ -21,6 +21,7 @@ public final class VoiceLaunchService extends AccessibilityService {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static volatile VoiceLaunchService instance;
     private static volatile long deadline;
+    private static boolean companionPending;
     private final Runnable retry = new Runnable() {
         public void run() {
             if (deadline == 0 || !ModeTile.usesAccessibility(VoiceLaunchService.this)) return;
@@ -92,6 +93,30 @@ public final class VoiceLaunchService extends AccessibilityService {
         cancelMcp();
         mcpLog += "\n" + reason;
         ResidentService.report((voiceConfirmed ? "Голос активен. " : "Голос не подтверждён. ") + reason);
+        // Keep MCP visible until Start Server is confirmed. Android activities
+        // open in order; this is not a guarantee of background process residency.
+        companionPending = true;
+        mcpLog += "\n" + openCompanion("com.google.android.apps.bard", "Жанна");
+        MAIN.postDelayed(launchTelegram, 900);
+    }
+
+    private final Runnable launchTelegram = () -> {
+        if (!companionPending || !ModeTile.usesAccessibility(this)) { companionPending = false; return; }
+        companionPending = false;
+        String result = openCompanion("org.telegram.messenger", "Telegram");
+        mcpLog += "\n" + result;
+        ResidentService.report(mcpLog);
+    };
+
+    private String openCompanion(String pkg, String label) {
+        try {
+            Intent intent = getPackageManager().getLaunchIntentForPackage(pkg);
+            if (intent == null) return label + ": приложение не найдено.";
+            startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            return label + ": запрос открытия отправлен.";
+        } catch (RuntimeException e) {
+            return label + ": открыть не удалось (" + e.getClass().getSimpleName() + ").";
+        }
     }
 
     static void voiceUnavailable() {
@@ -123,7 +148,7 @@ public final class VoiceLaunchService extends AccessibilityService {
         return false;
     }
     static String mcpLog() { return mcpLog; }
-    static boolean busy() { return deadline > 0 || mcpDeadline > 0; }
+    static boolean busy() { return deadline > 0 || mcpDeadline > 0 || companionPending; }
     static void armMcp() {
         VoiceLaunchService service = instance;
         if (service == null) return;
@@ -138,7 +163,11 @@ public final class VoiceLaunchService extends AccessibilityService {
     }
     static void cancelMcp() {
         mcpDeadline = 0;
-        if (instance != null) MAIN.removeCallbacks(instance.mcpRetry);
+        companionPending = false;
+        if (instance != null) {
+            MAIN.removeCallbacks(instance.mcpRetry);
+            MAIN.removeCallbacks(instance.launchTelegram);
+        }
     }
     private void failMcp(String reason) {
         cancelMcp();
