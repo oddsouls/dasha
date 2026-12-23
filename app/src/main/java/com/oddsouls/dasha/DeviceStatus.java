@@ -2,6 +2,13 @@ package com.oddsouls.dasha;
 
 import android.app.KeyguardManager;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.os.BatteryManager;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
 import android.hardware.display.DisplayManager;
 import android.os.PowerManager;
 import android.view.Display;
@@ -19,7 +26,14 @@ final class DeviceStatus {
         Display display = displays == null ? null : displays.getDisplay(Display.DEFAULT_DISPLAY);
         int state = display == null ? Display.STATE_UNKNOWN : display.getState();
         JSONObject result = new JSONObject();
-        result.put("sampleUnixMs", System.currentTimeMillis());
+        long sampleUnixMs = System.currentTimeMillis();
+        result.put("sampleUnixMs", sampleUnixMs);
+        ZonedDateTime local = Instant.ofEpochMilli(sampleUnixMs).atZone(ZoneId.systemDefault());
+        result.put("deviceTime", new JSONObject()
+                .put("unixMs", sampleUnixMs)
+                .put("localIso", local.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME))
+                .put("zoneId", local.getZone().getId())
+                .put("utcOffset", local.getOffset().getId()));
         result.put("displayState", stateName(state));
         result.put("displayStateCode", display == null ? JSONObject.NULL : state);
         result.put("displayReportedOff", state == Display.STATE_UNKNOWN ? JSONObject.NULL : state == Display.STATE_OFF);
@@ -29,8 +43,51 @@ final class DeviceStatus {
         result.put("pocketModeActive", ResidentService.isPocketActive());
         result.put("proximityWakeLockSupported", ResidentService.supportsPocket(context));
         result.put("proximity", proximity == null ? JSONObject.NULL : proximity.status());
+        result.put("battery", batteryStatus(context));
         // Android's logical display state and a proximity reading are not a physical luminance measurement.
         return result;
+    }
+
+    /** BatteryManager values can be absent or unsupported on a particular fuel gauge. */
+    private static JSONObject batteryStatus(Context context) throws JSONException {
+        JSONObject battery = new JSONObject();
+        battery.put("available", false);
+        BatteryManager bm = context.getSystemService(BatteryManager.class);
+        if (bm == null) return battery.put("errorCode", "BATTERY_MANAGER_UNAVAILABLE");
+        battery.put("available", true);
+        try {
+            Integer capacity = property(bm, BatteryManager.BATTERY_PROPERTY_CAPACITY);
+            Integer now = property(bm, BatteryManager.BATTERY_PROPERTY_CURRENT_NOW);
+            Integer average = property(bm, BatteryManager.BATTERY_PROPERTY_CURRENT_AVERAGE);
+            Integer charge = property(bm, BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER);
+            Intent info = context.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            int voltage = info == null ? -1 : info.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1);
+            int plugged = info == null ? -1 : info.getIntExtra(BatteryManager.EXTRA_PLUGGED, -1);
+            battery.put("percent", capacity != null && capacity >= 0 && capacity <= 100 ? capacity : JSONObject.NULL);
+            battery.put("currentNowMa", now == null ? JSONObject.NULL : now / 1000.0);
+            battery.put("currentAverageMa", average == null ? JSONObject.NULL : average / 1000.0);
+            battery.put("chargeCounterMicroAh", charge == null ? JSONObject.NULL : charge);
+            battery.put("voltageMv", voltage > 0 ? voltage : JSONObject.NULL);
+            battery.put("netBatteryPowerMwApprox", now == null || voltage <= 0
+                    ? JSONObject.NULL : ((double) now * voltage) / 1000000.0);
+            battery.put("charging", bm.isCharging());
+            battery.put("plugged", plugged < 0 ? JSONObject.NULL : plugged != 0);
+            battery.put("currentSign", "negative=discharging; positive=charging");
+            battery.put("sampleUnixMs", System.currentTimeMillis());
+        } catch (RuntimeException error) {
+            battery.put("errorCode", "BATTERY_READ_FAILED");
+            battery.put("exceptionType", error.getClass().getSimpleName());
+        }
+        return battery;
+    }
+
+    private static Integer property(BatteryManager bm, int property) {
+        try {
+            int value = bm.getIntProperty(property);
+            return value == Integer.MIN_VALUE ? null : value;
+        } catch (RuntimeException unavailable) {
+            return null;
+        }
     }
 
     private static String stateName(int state) {
