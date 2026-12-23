@@ -49,7 +49,7 @@ public final class MainActivity extends Activity {
         root.setPadding(32, 48, 32, 24);
         root.setBackgroundColor(Color.WHITE);
         TextView heading = new TextView(this);
-        heading.setText("Панда — управление");
+        heading.setText("Даша — управление");
         heading.setTextSize(22);
         heading.setTextColor(Color.BLACK);
         root.addView(heading);

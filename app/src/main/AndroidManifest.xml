@@ -5,7 +5,7 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n    <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <queries><package android:name="com.openai.chatgpt"/><package android:name="com.google.android.apps.bard"/><package android:name="com.danielealbano.androidremotecontrolmcp"/></queries>
-    <application android:label="熊猫" android:icon="@drawable/dasha_icon"
+    <application android:label="Даша" android:icon="@drawable/dasha_icon"
         android:allowBackup="false" android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <provider android:name="rikka.shizuku.ShizukuProvider" android:authorities="com.oddsouls.dasha.shizuku" android:multiprocess="false" android:exported="true" android:permission="android.permission.INTERACT_ACROSS_USERS_FULL"/>
         <service android:name=".ModeTile" android:label="Даша" android:icon="@drawable/ic_dasha_notification" android:exported="true" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
@@ -19,7 +19,7 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
-        <service android:name=".VoiceLaunchService" android:label="熊猫 — 语音启动"
+        <service android:name=".VoiceLaunchService" android:label="Даша — голосовой запуск"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE" android:exported="true">
             <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>
             <meta-data android:name="android.accessibilityservice" android:resource="@xml/voice_launch_service"/>

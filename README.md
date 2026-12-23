@@ -1,4 +1,4 @@
-# Dasha (女助手)
+# Dasha (Даша)
 
 Android launcher for ChatGPT voice and Android Remote Control MCP (AAR).
 
