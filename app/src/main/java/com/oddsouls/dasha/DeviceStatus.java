@@ -36,6 +36,7 @@ final class DeviceStatus {
         result.put("keyguardLocked", keyguard == null ? JSONObject.NULL : keyguard.isKeyguardLocked());
         result.put("deviceLocked", keyguard == null ? JSONObject.NULL : keyguard.isDeviceLocked());
         result.put("pocketModeActive", ResidentService.isPocketActive());
+        result.put("blackMaskVisible", VoiceLaunchService.isPocketMaskVisible());
         result.put("proximityWakeLockSupported", ResidentService.supportsPocket(context));
         result.put("proximity", proximity == null ? JSONObject.NULL : proximity.status());
         result.put("battery", batteryStatus(context));
