@@ -1,0 +1,251 @@
+package com.oddsouls.dasha;
+
+import android.content.Context;
+import android.os.SystemClock;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+import java.io.BufferedInputStream;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.HashMap;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * Experimental stateless legacy MCP HTTP transport. Local-only, read-only first
+ * milestone; remote ChatGPT compatibility is intentionally not claimed.
+ */
+final class NativeMcpServer implements AutoCloseable {
+    static final int PORT = 8765;
+    private static final String VERSION = "2025-11-25";
+    private static final int MAX_BODY = 32768;
+    private final Context context;
+    private final ProximityMonitor proximity;
+    private final byte[] authorization;
+    private volatile ServerSocket listener;
+    private volatile Socket active;
+
+    NativeMcpServer(Context context, ProximityMonitor proximity, String token) {
+        if (token == null || !token.matches("[a-f0-9]{64}")) {
+            throw new IllegalArgumentException("Expected a random 256-bit pairing token");
+        }
+        this.context = context.getApplicationContext();
+        this.proximity = proximity;
+        this.authorization = ("Bearer " + token).getBytes(StandardCharsets.US_ASCII);
+    }
+
+    /** Call on a worker thread; readiness means a socket successfully bound. */
+    synchronized void start() throws IOException {
+        if (isListening()) return;
+        ServerSocket server = new ServerSocket();
+        try {
+            server.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), PORT), 8);
+        } catch (IOException e) {
+            server.close();
+            throw e;
+        }
+        listener = server;
+        Thread worker = new Thread(() -> serve(server), "DashaNativeMcp");
+        worker.setDaemon(true);
+        worker.start();
+    }
+
+    boolean isListening() {
+        ServerSocket s = listener;
+        return s != null && s.isBound() && !s.isClosed();
+    }
+
+    private void serve(ServerSocket server) {
+        try {
+            while (!server.isClosed()) {
+                try (Socket client = server.accept()) {
+                    synchronized (this) {
+                        if (listener != server || server.isClosed()) return;
+                        active = client;
+                    }
+                    client.setSoTimeout(1800);
+                    handle(client);
+                } catch (IOException | RuntimeException ignored) {
+                    // Do not log request content, tokens, or app data.
+                } finally {
+                    synchronized (this) {
+                        if (listener == server) active = null;
+                    }
+                }
+            }
+        } finally {
+            try { server.close(); } catch (IOException ignored) {}
+            synchronized (this) {
+                if (listener == server) { listener = null; active = null; }
+            }
+        }
+    }
+
+    private static String line(BufferedInputStream input, int limit, long deadline) throws IOException {
+        StringBuilder text = new StringBuilder();
+        while (text.length() <= limit) {
+            if (SystemClock.elapsedRealtime() > deadline) throw new IOException("Timeout");
+            int b = input.read();
+            if (b < 0) throw new IOException("Unexpected EOF");
+            if (b == 13) {
+                if (input.read() != 10) throw new IOException("Invalid line ending");
+                return text.toString();
+            }
+            if (b < 32 || b > 126) throw new IOException("Invalid HTTP header");
+            text.append((char) b);
+        }
+        throw new IOException("Header limit");
+    }
+
+    private void handle(Socket client) throws IOException {
+        long deadline = SystemClock.elapsedRealtime() + 4000;
+        BufferedInputStream input = new BufferedInputStream(client.getInputStream());
+        OutputStream output = client.getOutputStream();
+        String request = line(input, 256, deadline);
+        Map<String, String> headers = new HashMap<>();
+        int count = 0;
+        for (;;) {
+            String entry = line(input, 2048, deadline);
+            if (entry.isEmpty()) break;
+            if (++count > 32) throw new IOException("Too many headers");
+            int colon = entry.indexOf(':');
+            if (colon < 1) throw new IOException("Invalid header");
+            String key = entry.substring(0, colon).toLowerCase(Locale.ROOT);
+            if (!key.matches("[a-z0-9-]+")) throw new IOException("Invalid header name");
+            if (headers.put(key, entry.substring(colon + 1).trim()) != null) {
+                throw new IOException("Duplicate header");
+            }
+        }
+        String host = headers.get("host");
+        if (!(("127.0.0.1:" + PORT).equals(host) || ("localhost:" + PORT).equalsIgnoreCase(host))
+                || headers.containsKey("origin")) {
+            respond(output, 403, "Forbidden", null); return;
+        }
+        String auth = headers.get("authorization");
+        if (auth == null || !MessageDigest.isEqual(authorization, auth.getBytes(StandardCharsets.US_ASCII))) {
+            respond(output, 401, "Unauthorized", null); return;
+        }
+        if ("GET /mcp HTTP/1.1".equals(request) || "DELETE /mcp HTTP/1.1".equals(request)) {
+            respond(output, 405, "Method Not Allowed", null); return;
+        }
+        if (!"POST /mcp HTTP/1.1".equals(request)) {
+            respond(output, 404, "Not Found", null); return;
+        }
+        if (headers.containsKey("transfer-encoding") || headers.containsKey("content-encoding")) {
+            respond(output, 400, "Bad Request", null); return;
+        }
+        String type = headers.get("content-type");
+        if (type == null || !"application/json".equalsIgnoreCase(type.split(";", 2)[0].trim())) {
+            respond(output, 415, "Unsupported Media Type", null); return;
+        }
+        int size;
+        try { size = Integer.parseInt(headers.get("content-length")); }
+        catch (RuntimeException e) { respond(output, 400, "Bad Request", null); return; }
+        if (size <= 0 || size > MAX_BODY) {
+            respond(output, 413, "Payload Too Large", null); return;
+        }
+        byte[] body = new byte[size];
+        int offset = 0;
+        while (offset < size) {
+            if (SystemClock.elapsedRealtime() > deadline) throw new IOException("Timeout");
+            int n = input.read(body, offset, size - offset);
+            if (n < 0) throw new IOException("Unexpected EOF");
+            offset += n;
+        }
+        try {
+            JSONObject result;
+            try {
+                result = dispatch(new JSONObject(new String(body, StandardCharsets.UTF_8)));
+            } catch (JSONException e) {
+                result = error(JSONObject.NULL, -32700, "Invalid JSON");
+            }
+            if (result == null) respond(output, 202, "Accepted", null);
+            else respond(output, 200, "OK", result);
+        } catch (JSONException e) {
+            respond(output, 500, "Internal Server Error", null);
+        }
+    }
+
+    private JSONObject dispatch(JSONObject request) throws JSONException {
+        Object id = request.opt("id");
+        String method = request.optString("method", "");
+        if (!"2.0".equals(request.optString("jsonrpc")) || method.isEmpty()
+                || (id != null && !(id instanceof String) && !(id instanceof Number))) {
+            return error(JSONObject.NULL, -32600, "Invalid Request");
+        }
+        if (id == null) return null; // notifications receive HTTP 202
+        JSONObject params = request.optJSONObject("params");
+        switch (method) {
+            case "initialize":
+                String version = params == null ? "" : params.optString("protocolVersion");
+                if (!"2025-03-26".equals(version) && !"2025-06-18".equals(version)
+                        && !VERSION.equals(version)) version = VERSION;
+                return success(id, new JSONObject()
+                        .put("protocolVersion", version)
+                        .put("capabilities", new JSONObject().put("tools", new JSONObject()))
+                        .put("serverInfo", new JSONObject().put("name", "Dasha-local").put("version", "0.1")));
+            case "ping":
+                return success(id, new JSONObject());
+            case "tools/list":
+                JSONObject schema = new JSONObject().put("type", "object")
+                        .put("properties", new JSONObject()).put("additionalProperties", false);
+                JSONObject tool = new JSONObject().put("name", "get_device_status")
+                        .put("description", "Read Android-reported display, lock, proximity and pocket-mode status.")
+                        .put("inputSchema", schema)
+                        .put("annotations", new JSONObject().put("readOnlyHint", true));
+                return success(id, new JSONObject().put("tools", new JSONArray().put(tool)));
+            case "tools/call":
+                if (params == null || !"get_device_status".equals(params.optString("name"))) {
+                    return error(id, -32602, "Unknown tool");
+                }
+                JSONObject args = params.optJSONObject("arguments");
+                if (params.has("arguments") && (args == null || args.length() != 0)) {
+                    return error(id, -32602, "Expected empty arguments");
+                }
+                JSONObject status = DeviceStatus.read(context, proximity);
+                return success(id, new JSONObject().put("content", new JSONArray()
+                        .put(new JSONObject().put("type", "text").put("text", status.toString()))));
+            default:
+                return error(id, -32601, "Method not found");
+        }
+    }
+
+    private static JSONObject success(Object id, JSONObject result) throws JSONException {
+        return new JSONObject().put("jsonrpc", "2.0").put("id", id).put("result", result);
+    }
+
+    private static JSONObject error(Object id, int code, String message) throws JSONException {
+        return new JSONObject().put("jsonrpc", "2.0").put("id", id)
+                .put("error", new JSONObject().put("code", code).put("message", message));
+    }
+
+    private static void respond(OutputStream output, int status, String reason, JSONObject json)
+            throws IOException {
+        byte[] body = json == null ? new byte[0] : json.toString().getBytes(StandardCharsets.UTF_8);
+        String headers = "HTTP/1.1 " + status + " " + reason + "\r\n"
+                + "Connection: close\r\nCache-Control: no-store\r\n"
+                + (status == 401 ? "WWW-Authenticate: Bearer\r\n" : "")
+                + (status == 405 ? "Allow: POST\r\n" : "")
+                + (json == null ? "" : "Content-Type: application/json\r\n")
+                + "Content-Length: " + body.length + "\r\n\r\n";
+        output.write(headers.getBytes(StandardCharsets.US_ASCII));
+        output.write(body);
+        output.flush();
+    }
+
+    @Override public synchronized void close() {
+        ServerSocket server = listener;
+        listener = null;
+        if (server != null) try { server.close(); } catch (IOException ignored) {}
+        Socket client = active;
+        active = null;
+        if (client != null) try { client.close(); } catch (IOException ignored) {}
+    }
+}
