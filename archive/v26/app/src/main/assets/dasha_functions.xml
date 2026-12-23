@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<appfunctions>
+    <appfunction>
+        <id>com.oddsouls.dasha.BatteryFunctionService#getBatteryLevel</id>
+        <enabledByDefault>true</enabledByDefault>
+        <description>Даша. Узнать текущий заряд аккумулятора этого телефона в процентах и контрольный номер вызова. Returns the current phone battery percentage and a fresh verification number.</description>
+        <response>
+            <id>response</id>
+            <valueType>
+                <id>value</id>
+                <isNullable>false</isNullable>
+                <type>8</type>
+            </valueType>
+            <description>Заряд в процентах и контрольный номер.</description>
+        </response>
+        <accessLevel>androidTrusted</accessLevel>
+        <functionId>com.oddsouls.dasha.BatteryFunctionService#getBatteryLevel</functionId>
+    </appfunction>
+</appfunctions>

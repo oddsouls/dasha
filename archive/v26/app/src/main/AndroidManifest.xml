@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.WAKE_LOCK"/>
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"/>
+    <queries><package android:name="com.openai.chatgpt"/><package android:name="com.google.android.apps.bard"/><package android:name="org.telegram.messenger"/><package android:name="com.danielealbano.androidremotecontrolmcp"/></queries>
+    <application android:label="Даша" android:icon="@drawable/dasha_icon"
+        android:allowBackup="false" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <property android:name="android.app.appfunctions.app_metadata" android:resource="@xml/app_metadata" tools:targetApi="36"/>
+        <activity android:name=".ChargeActivity" android:label="@string/charge_shortcut"
+            android:enabled="@bool/supports_charge_test" tools:targetApi="34" android:exported="true"/>
+        <service android:name=".ChargeCaptureService" android:exported="false"
+            android:enabled="@bool/supports_charge_test" tools:targetApi="34" android:foregroundServiceType="mediaProjection"/>
+        <service android:name=".ChargeKeyboard" android:label="@string/charge_keyboard"
+            android:permission="android.permission.BIND_INPUT_METHOD" android:exported="true"
+            android:enabled="@bool/supports_charge_test" tools:targetApi="34">
+            <intent-filter><action android:name="android.view.InputMethod"/></intent-filter>
+            <meta-data android:name="android.view.im" android:resource="@xml/charge_ime"/>
+        </service>
+        <service android:name=".BatteryFunctionService" android:exported="true"
+            android:permission="android.permission.BIND_APP_FUNCTION_SERVICE"
+            android:enabled="@bool/supports_app_functions" tools:targetApi="36">
+            <property android:name="android.app.appfunctions.schema" android:value="app_functions_schema.xsd"/>
+            <property android:name="android.app.appfunctions.v2" android:value="dasha_functions.xml"/>
+            <intent-filter>
+                <action android:name="android.app.appfunctions.AppFunctionService"/>
+            </intent-filter>
+        </service>
+        <activity android:name=".BatteryTestActivity" android:exported="true" tools:targetApi="36"
+            android:enabled="@bool/supports_app_functions" android:label="@string/battery_test_title"/>
+        <provider android:name="rikka.shizuku.ShizukuProvider" android:authorities="com.oddsouls.dasha.shizuku" android:multiprocess="false" android:exported="true" android:permission="android.permission.INTERACT_ACROSS_USERS_FULL"/>
+        <service android:name=".ModeTile" android:label="Даша" android:icon="@drawable/ic_dasha_notification" android:exported="true" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE"/></intent-filter>
+        </service>
+        <service android:name=".ResidentService" android:exported="false" android:foregroundServiceType="specialUse"><property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User-enabled persistent voice assistant readiness"/></service>
+        <receiver android:name=".BootReceiver" android:exported="false"><intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/></intent-filter></receiver>
+        <activity android:name=".MainActivity" android:launchMode="singleTask" android:exported="true">
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts"/>
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+            <!-- Android can offer Dasha as a default digital assistant. -->
+            <intent-filter>
+                <action android:name="android.intent.action.ASSIST"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+            </intent-filter>
+            <!-- Standard headset voice-command dispatch, if the OEM routes it to apps. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VOICE_COMMAND"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+            </intent-filter>
+        </activity>
+        <service android:name=".VoiceLaunchService" android:label="Даша — голосовой запуск"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE" android:exported="true">
+            <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/voice_launch_service"/>
+        </service>
+    </application>
+</manifest>

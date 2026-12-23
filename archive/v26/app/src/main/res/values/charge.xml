@@ -1,0 +1,9 @@
+<resources>
+    <bool name="supports_charge_test">false</bool>
+    <string name="charge_shortcut">Заряд в чате</string>
+    <string name="charge_keyboard">Даша · заряд</string>
+    <string name="charge_automatic">Автоматически вставить английскую инструкцию в первое пустое поле чата ChatGPT, затем заряд в то же поле. Разрешаю отправить оба сообщения, если ChatGPT поддерживает отправку с клавиатуры</string>
+    <string name="charge_remaining">%1$s%2$s\nОсталось %3$d с</string>
+    <string name="charge_tree">Через Accessibility без захвата экрана</string>
+    <string name="charge_tree_keyboard">Даша работает через Accessibility. Клавиатуру можно сменить.</string>
+</resources>

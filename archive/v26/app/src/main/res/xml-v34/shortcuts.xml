@@ -1,0 +1,8 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="charge_chat"
+        android:shortcutShortLabel="@string/charge_shortcut">
+        <intent android:action="android.intent.action.VIEW"
+            android:targetPackage="com.oddsouls.dasha"
+            android:targetClass="com.oddsouls.dasha.ChargeActivity"/>
+    </shortcut>
+</shortcuts>
