@@ -22,6 +22,14 @@ final class NativeMcpController {
         proximity = new ProximityMonitor(this.context);
     }
 
+    static boolean enabled(Context context) {
+        return context.getSharedPreferences("native_mcp", Context.MODE_PRIVATE).getBoolean("enabled", true);
+    }
+
+    static void setEnabled(Context context, boolean enabled) {
+        context.getSharedPreferences("native_mcp", Context.MODE_PRIVATE).edit().putBoolean("enabled", enabled).apply();
+    }
+
     private boolean unlocked() {
         KeyguardManager keyguard = context.getSystemService(KeyguardManager.class);
         return keyguard != null && !keyguard.isKeyguardLocked() && !keyguard.isDeviceLocked();
