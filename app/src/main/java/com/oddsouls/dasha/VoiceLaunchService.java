@@ -233,6 +233,9 @@ public final class VoiceLaunchService extends AccessibilityService {
         return false;
     }
     static boolean available() { return instance != null; }
+    static org.json.JSONObject captureNativeScreenshot() throws Exception {
+        return NativeScreenshot.capture(instance);
+    }
     static void arm(boolean both) {
         ResidentService.report("Проверяю голос ChatGPT…");
         followWithMcp = both;
