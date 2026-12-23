@@ -205,29 +205,35 @@ final class NativeMcpServer implements AutoCloseable {
             case "ping":
                 return success(id, new JSONObject());
             case "tools/list":
-                JSONObject schema = new JSONObject().put("type", "object")
-                        .put("properties", new JSONObject()).put("additionalProperties", false);
-                JSONObject tool = new JSONObject().put("name", "get_device_status")
-                        .put("description", "Read Android-reported display, lock, proximity and pocket-mode status.")
-                        .put("inputSchema", schema)
-                        .put("annotations", new JSONObject().put("readOnlyHint", true));
-                return success(id, new JSONObject().put("tools", new JSONArray().put(tool)));
+                return success(id, new JSONObject().put("tools", new JSONArray()
+                        .put(readOnlyTool("get_device_status", "Read display, lock, proximity, pocket-mode, battery and phone clock."))
+                        .put(readOnlyTool("get_current_time", "Read the phone clock, time zone, UTC offset and Unix timestamp."))
+                        .put(readOnlyTool("get_battery_status", "Read battery charge, current, voltage and net battery power."))));
             case "tools/call":
-                if (params == null || !"get_device_status".equals(params.optString("name"))) {
+                String operation = params == null ? "" : params.optString("name");
+                if (!"get_device_status".equals(operation) && !"get_current_time".equals(operation)
+                        && !"get_battery_status".equals(operation)) {
                     return error(id, -32602, "Unknown tool");
                 }
                 JSONObject args = params.optJSONObject("arguments");
                 if (params.has("arguments") && (args == null || args.length() != 0)) {
                     return error(id, -32602, "Expected empty arguments");
                 }
-                return success(id, deviceStatusWithRetry());
+                return success(id, readWithRetry(operation));
             default:
                 return error(id, -32601, "Method not found");
         }
     }
 
     /** Retry only safe read-only diagnostics; do not extend this to sending or editing. */
-    private JSONObject deviceStatusWithRetry() throws JSONException {
+    private static JSONObject readOnlyTool(String name, String description) throws JSONException {
+        return new JSONObject().put("name", name).put("description", description)
+                .put("inputSchema", new JSONObject().put("type", "object")
+                        .put("properties", new JSONObject()).put("additionalProperties", false))
+                .put("annotations", new JSONObject().put("readOnlyHint", true));
+    }
+
+    private JSONObject readWithRetry(String operation) throws JSONException {
         long started = SystemClock.elapsedRealtime();
         Exception last = null;
         int attempts = 0;
@@ -235,7 +241,10 @@ final class NativeMcpServer implements AutoCloseable {
         for (int i = 1; i <= 3; i++) {
             attempts = i;
             try {
-                JSONObject status = DeviceStatus.read(context, proximity);
+                JSONObject status;
+                if ("get_current_time".equals(operation)) status = DeviceStatus.timeStatus(System.currentTimeMillis());
+                else if ("get_battery_status".equals(operation)) status = DeviceStatus.batteryStatus(context);
+                else status = DeviceStatus.read(context, proximity);
                 status.put("attempts", attempts);
                 status.put("elapsedMs", SystemClock.elapsedRealtime() - started);
                 return toolResult(status, false);
@@ -249,15 +258,15 @@ final class NativeMcpServer implements AutoCloseable {
             }
         }
         String recovery = retryable
-                ? "Check Android display services and whether Dasha's resident service is running; retry status read."
+                ? "Check the relevant Android system service and Dasha's resident service; retry the read."
                 : "Check Android permissions and request parameters before retrying.";
-        JSONObject details = new JSONObject().put("operation", "get_device_status")
+        JSONObject details = new JSONObject().put("operation", operation)
                 .put("stage", "read_android_status")
                 .put("code", retryable ? "STATUS_READ_FAILED" : "STATUS_ACCESS_DENIED")
                 .put("attempts", attempts).put("retryable", retryable)
                 .put("elapsedMs", SystemClock.elapsedRealtime() - started)
                 .put("exceptionType", last == null ? "unknown" : last.getClass().getSimpleName())
-                .put("message", "Android display, keyguard or proximity status could not be collected.")
+                .put("message", "The requested phone diagnostic could not be collected.")
                 .put("recovery", recovery);
         return toolResult(details, true);
     }
