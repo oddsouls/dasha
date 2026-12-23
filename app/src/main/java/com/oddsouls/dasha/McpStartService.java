@@ -7,23 +7,29 @@ import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.util.concurrent.TimeUnit;
 
-/** Only the fixed MCP start operation is exposed, never an arbitrary shell. */
+/** Only fixed launch and status operations are exposed, never an arbitrary shell. */
 public final class McpStartService extends Binder {
     static final String DESCRIPTOR = "com.oddsouls.dasha.McpStartService";
     static final int START = FIRST_CALL_TRANSACTION;
     static final int VOICE_STATUS = START + 1;
     static final int MCP_STATUS = START + 2;
+    static final int GEMINI_START = START + 3;
+    static final int TELEGRAM_START = START + 4;
     private static final String COMPONENT =
         "com.danielealbano.androidremotecontrolmcp/com.danielealbano.androidremotecontrolmcp.services.mcp.AdbServiceTrampolineActivity";
 
     public McpStartService() { attachInterface(null, DESCRIPTOR); }
 
     @Override protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) throws RemoteException {
-        if (code == START || code == VOICE_STATUS || code == MCP_STATUS) {
+        if (code == START || code == VOICE_STATUS || code == MCP_STATUS
+                || code == GEMINI_START || code == TELEGRAM_START) {
             data.enforceInterface(DESCRIPTOR);
             boolean success;
             try {
-                success = code == START ? startServer() : running(code == VOICE_STATUS);
+                if (code == START) success = startServer();
+                else if (code == GEMINI_START) success = startCompanion("com.google.android.apps.bard");
+                else if (code == TELEGRAM_START) success = startCompanion("org.telegram.messenger");
+                else success = running(code == VOICE_STATUS);
             } catch (Exception e) { success = false; }
             reply.writeNoException();
             reply.writeInt(success ? 1 : 0);
@@ -35,6 +41,21 @@ public final class McpStartService extends Binder {
             return true;
         }
         return super.onTransact(code, data, reply, flags);
+    }
+
+    private boolean startCompanion(String pkg) throws Exception {
+        Process process = new ProcessBuilder("/system/bin/am", "start",
+                "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER",
+                "-p", pkg).redirectErrorStream(true).start();
+        try {
+            if (!process.waitFor(6, TimeUnit.SECONDS) || process.exitValue() != 0) return false;
+            try (BufferedReader lines = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
+                String line;
+                while ((line = lines.readLine()) != null)
+                    if (line.contains("Error") || line.contains("Exception")) return false;
+            }
+            return true;
+        } finally { process.destroy(); }
     }
 
     private boolean startServer() throws Exception {
