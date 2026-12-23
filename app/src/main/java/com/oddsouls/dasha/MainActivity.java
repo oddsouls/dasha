@@ -43,6 +43,7 @@ public final class MainActivity extends Activity {
     private android.widget.RadioButton shizuku;
     private String launchDiagnostics = "";
     private static final int REQUEST_NOTIFICATIONS = 17;
+    private static final int REQUEST_ASSISTANT_ROLE = 18;
     private boolean autoStartPending;
     private boolean waitingForAccessibility;
     private boolean notificationRequestPending;
@@ -126,6 +127,7 @@ public final class MainActivity extends Activity {
             else appendLog("MCP не установлен.");
         });
         add(settings, "Назначить Дашу голосовым помощником (тест)", v -> requestAssistantRole());
+        add(settings, "Открыть системные настройки помощника", v -> openAssistantSettings());
         assistantStatus = new TextView(this);
         assistantStatus.setTextColor(Color.DKGRAY);
         assistantStatus.setTextSize(14);
@@ -235,15 +237,39 @@ public final class MainActivity extends Activity {
                 RoleManager roleManager = getSystemService(RoleManager.class);
                 if (roleManager != null && roleManager.isRoleAvailable(RoleManager.ROLE_ASSISTANT)
                         && !roleManager.isRoleHeld(RoleManager.ROLE_ASSISTANT)) {
-                    startActivityForResult(roleManager.createRequestRoleIntent(RoleManager.ROLE_ASSISTANT), 18);
+                    appendLog("Запрашиваю выбор системного помощника Android. Подтверди Дашу в системном окне.");
+                    startActivityForResult(roleManager.createRequestRoleIntent(RoleManager.ROLE_ASSISTANT),
+                            REQUEST_ASSISTANT_ROLE);
                     return;
                 }
             }
-            // Also lets the owner restore BlueLM or choose None after the test.
+        } catch (RuntimeException e) {
+            appendLog("Запрос роли недоступен: " + e.getClass().getSimpleName());
+        }
+        openAssistantSettings();
+    }
+
+    private void openAssistantSettings() {
+        // Use Android's own selector; never change the role or launcher directly.
+        try {
+            appendLog("Открываю системные настройки помощника.");
             startActivity(new Intent(Settings.ACTION_VOICE_INPUT_SETTINGS));
         } catch (RuntimeException e) {
-            appendLog("Не удалось открыть выбор помощника: " + e.getClass().getSimpleName());
+            try {
+                startActivity(new Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS));
+            } catch (RuntimeException fallback) {
+                appendLog("Не удалось открыть настройки. Открой вручную: приложения по умолчанию → цифровой помощник.");
+            }
         }
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQUEST_ASSISTANT_ROLE) return;
+        appendLog(resultCode == RESULT_OK
+                ? "Android подтвердил выбор помощника. Проверяю активность голосовой службы."
+                : "Назначение не подтверждено. Если окно не появилось, открой системные настройки помощника отдельной кнопкой.");
+        updateAssistantStatus();
     }
 
     private void recordAssistantInvocation(Intent intent) {
@@ -270,7 +296,21 @@ public final class MainActivity extends Activity {
         String event = action == null ? "Вызовы помощника пока не получены."
                 : "Последний вызов: " + action + " — "
                 + java.text.DateFormat.getDateTimeInstance().format(new java.util.Date(time));
-        assistantStatus.setText(role + "\n" + event);
+        boolean active = DashaSystemVoiceService.active(this);
+        String service = active ? "Голосовая служба Android: активна."
+                : "Голосовая служба Android: не активна.";
+        if (!getResources().getBoolean(R.bool.dasha_system_voice_service_enabled))
+            service = "Голосовая служба: требуется Android 12 или новее.";
+        String shortcuts;
+        try {
+            LauncherApps apps = getSystemService(LauncherApps.class);
+            shortcuts = apps != null && apps.hasShortcutHostPermission()
+                    ? "Доступ к ярлыкам: есть." : "Доступ к ярлыкам: нет.";
+        } catch (RuntimeException e) {
+            shortcuts = "Доступ к ярлыкам: проверка не удалась (" + e.getClass().getSimpleName() + ").";
+        }
+        assistantStatus.setText(role + "\n" + service + "\n" + shortcuts + "\n"
+                + event + "\n" + DashaSystemVoiceService.lastSession(this));
     }
 
     private boolean isMenuIntent(Intent intent) {
@@ -406,7 +446,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
-        if (focused && priority != null) updateMode();
+        if (focused && priority != null) { updateMode(); updateAssistantStatus(); }
     }
 
     private void launchVoice() {

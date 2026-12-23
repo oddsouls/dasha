@@ -18,6 +18,14 @@ Use JDK 17, Gradle 8.9 or compatible, SDK 35 and build-tools 35.0.0. The worksta
 
 After assigning the version, run `bash build.sh` for the signed release. Run `bash build-and-publish.sh` to publish the already built APK over SSH. It checks the package, version and signer and verifies both files in the Dasha directory on VDSina. To retry a transfer use the same verified file without rebuilding.
 
+## System assistant experiment (Android 12+)
+
+From Dasha Settings choose **Назначить Дашу голосовым помощником (тест)**, confirm the Android role picker, or use **Открыть системные настройки помощника** to choose the default digital assistant manually. Dasha never changes the default app itself. Check all three diagnostics: assistant role held, active voice interaction service, and shortcut host permission. A role alone can be insufficient.
+
+With the phone unlocked, invoke the system assistant using its system gesture first. Then try the headset button. If a real system assistant invocation reaches the service, it opens Dasha's existing ChatGPT-first launch flow; the last voice-session and activity invocation diagnostics show the handoff separately. The app does not collect audio or assist screenshots. Android 11 and older keep the activity-based fallback to avoid replacing their system recognizer.
+
+Vivo/OriginOS headset routing can still be OEM-specific: if the system gesture works but the headset does not increment the last session time, check the device's headset/BlueLM assistant mapping. This is a device-test requirement, not proof that the headset now works. Restore the prior assistant from Android settings if needed.
+
 ## Device test
 
 On Vivo X300, test both modes with voice and MCP stopped and already running. Check the notification, tile and persisted mode after restarting. See TODO.md for the device checklist.

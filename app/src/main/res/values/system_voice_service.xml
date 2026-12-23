@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Before Android 12 choosing an interactor can change the system recognizer. -->
+    <bool name="dasha_system_voice_service_enabled">false</bool>
+</resources>
