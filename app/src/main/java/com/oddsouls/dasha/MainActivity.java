@@ -37,6 +37,7 @@ public final class MainActivity extends Activity {
     private TextView assistantStatus;
     private static final String LAST_ASSISTANT_ACTION = "lastAssistantAction";
     private static final String LAST_ASSISTANT_TIME = "lastAssistantTime";
+    private android.widget.Switch nativeSwitch;
     private android.widget.RadioGroup priority;
     private android.widget.RadioButton accessibility;
     private android.widget.RadioButton shizuku;
@@ -65,6 +66,15 @@ public final class MainActivity extends Activity {
         status.setTextSize(16);
         status.setTextColor(Color.DKGRAY);
         root.addView(status);
+        nativeSwitch = new android.widget.Switch(this);
+        nativeSwitch.setText("Встроенный MCP");
+        nativeSwitch.setChecked(NativeMcpController.enabled(this));
+        nativeSwitch.setOnCheckedChangeListener((button, checked) -> {
+            if (NativeMcpController.enabled(this) == checked) return;
+            boolean requested = checked ? ResidentService.startNativeMcp(this) : ResidentService.stopNativeMcp(this);
+            if (!requested) appendLog("Не удалось отправить запрос фоновой службе.");
+        });
+        root.addView(nativeSwitch);
         LinearLayout settings = new LinearLayout(this);
         settings.setOrientation(LinearLayout.VERTICAL);
         settings.setVisibility(View.GONE);
@@ -100,15 +110,12 @@ public final class MainActivity extends Activity {
                             appendLog("Плитку можно добавить вручную в настройках шторки.");
                     }));
         }
-        add(settings, "Встроенный MCP (тест): запустить", v -> {
-            boolean sent = ResidentService.startNativeMcp(this);
-            appendLog(sent ? "Запрос запуска встроенного MCP отправлен." : "Не удалось запустить фоновую службу.");
-            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() ->
-                    appendLog("Встроенный MCP: " + ResidentService.nativeMcpStatus()), 700);
-        });
-        add(settings, "Встроенный MCP: остановить", v -> {
-            boolean sent = ResidentService.stopNativeMcp(this);
-            appendLog(sent ? "Запрос остановки отправлен." : "Не удалось отправить запрос остановки.");
+        add(settings, "Встроенный MCP: повторить запуск", v -> {
+            if (!NativeMcpController.enabled(this)) {
+                appendLog("Сначала включите MCP на главном экране.");
+                return;
+            }
+            if (!ResidentService.ensureNativeMcp(this)) appendLog("Не удалось отправить запрос запуска.");
         });
         add(settings, "Встроенный MCP: состояние", v ->
                 appendLog("Встроенный MCP: " + ResidentService.nativeMcpStatus()));
@@ -365,7 +372,11 @@ public final class MainActivity extends Activity {
         if (VoiceLaunchService.busy()) return;
         status.setText(launchDiagnostics + "\nСначала запускаю голос ChatGPT, затем MCP.");
         if (!ModeTile.usesAccessibility(this)) {
-            DirectLaunch.start(this);
+            boolean requested = requestVoice();
+            ResidentService.report(requested ? "Запрос голосового режима отправлен; голос не подтверждён." : "Запустить голос не удалось.");
+            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+                if (!ResidentService.ensureNativeMcp(this)) appendLog("Не удалось запустить встроенный MCP.");
+            }, 800);
             return;
         }
         if (!VoiceLaunchService.available()) {
@@ -384,6 +395,7 @@ public final class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         updateMode();
+        if (nativeSwitch != null) nativeSwitch.setChecked(NativeMcpController.enabled(this));
         updateAssistantStatus();
         if (!ModeTile.usesAccessibility(this)) waitingForAccessibility = false;
         if (waitingForAccessibility && VoiceLaunchService.available()) {
