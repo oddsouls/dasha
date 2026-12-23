@@ -8,6 +8,10 @@ Owner-approved scope, 2026-12-23. The Android application and its own MCP server
 3. Do not automatically open Telegram or Gemini. The assistant independently opens either through Dasha MCP when the owner asks. They are tools, not startup prerequisites.
 4. Check remote connectivity from ChatGPT separately from local service readiness. The external server is only a temporary migration fallback, not part of the target startup.
 
+## Settings UI
+- Put every MCP configuration and diagnostic control in Dasha's existing **Settings** section, not on the main screen. This includes server enable/start/stop, local/remote connection state, port, secure pairing/authentication, relay configuration, connection check, and diagnostic logs. Only show supported controls; never display keys in the logs.
+- Keep the tray notification concise with the actual server state and an entry point to Settings. Keep the main screen focused on ordinary user operations such as pocket mode and voice.
+
 ## First milestone
 - Run a native MCP server inside Dasha's foreground resident service; avoid a second Android app. Start/stop explicitly, report actual readiness, authenticate every request, keep credentials out of Git and logs. A local endpoint is not yet a remotely connected ChatGPT MCP server: provide an authenticated encrypted relay and verify connection separately.
 - Read TYPE_PROXIMITY through Android SensorManager: report sensor availability, near/far/unknown, distance and maximum range, and timestamp. Never infer physical pocket placement from proximity alone.
