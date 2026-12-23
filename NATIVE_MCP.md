@@ -38,6 +38,12 @@ Owner-approved scope, 2026-12-23. The Android application and its own MCP server
 4. Tap Copy on the newest response, then read the entire clipboard. This is the normal path for long multi-paragraph responses; do not reconstruct from truncated UI nodes or create a public share link.
 5. The current Android clipboard restrictions may require bringing the MCP host app to the foreground before reading. Verify this with Dasha on Vivo X300; preserve the complete response, including line breaks.
 
+## Reliability and diagnostics
+- Retry transient, read-only operations up to three total attempts with a short bounded delay. Return attempt count, elapsed time, last-stage and safe cause code if all attempts fail.
+- Recheck actual UI state after a failed action or ambiguous response. Never blindly retry Send, append text, delete or another state-changing operation: use a client-supplied request ID / idempotency key and operation journal, and verify whether the first action already took effect. If the result is uncertain, report it explicitly rather than risking duplicate messages.
+- Authentication errors, missing permissions, keyguard, invalid arguments and unsupported features fail immediately. Do not retry permanent failures.
+- Diagnostic response fields: operation, stage, attempt count, elapsedMs, machine-readable error code, retryable, safe exception type/message, next recovery step; never include bearer credentials, passwords, private message content or raw screen data in logs. Keep separate local readiness vs remote connectivity and actual operation success vs request acceptance.
+
 ## Acceptance
 - Test real uncovered/covered proximity readings on Vivo X300 while voice remains active.
 - Validate a Telegram Saved Messages send and long-message copy, and a Gemini prompt with complete response copy.
