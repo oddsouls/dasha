@@ -209,9 +209,28 @@ final class NativeMcpServer implements AutoCloseable {
                         .put(readOnlyTool("get_device_status", "Read display, lock, proximity, pocket-mode, battery and phone clock."))
                         .put(readOnlyTool("get_current_time", "Read the phone clock, time zone, UTC offset and Unix timestamp."))
                         .put(readOnlyTool("get_battery_status", "Read battery charge, current, voltage and net battery power."))
-                        .put(readOnlyTool("get_screenshot", "Capture a fresh screenshot when unlocked and Android permits."))));
+                        .put(readOnlyTool("get_screenshot", "Capture a fresh screenshot when unlocked and Android permits."))
+                        .put(companionTool("open_companion", "Open the authorized Gemini or Telegram app.", false, false))
+                        .put(companionTool("get_companion_ui", "Read the visible authorized companion UI.", false, false))
+                        .put(companionTool("open_saved_messages", "Navigate to Telegram Saved Messages; verify before sending.", false, false))
+                        .put(companionTool("prepare_companion_message", "Prepare and verify an exact draft without overwriting existing drafts.", true, false))
+                        .put(companionTool("send_companion_message", "Click Send only once for a verified draft; use a stable unique request ID. Verify result separately.", true, true))));
             case "tools/call":
                 String operation = params == null ? "" : params.optString("name");
+                if (isCompanionOperation(operation)) {
+                    JSONObject arguments = params.optJSONObject("arguments");
+                    if (arguments == null) return error(id, -32602, "Missing companion arguments");
+                    try {
+                        JSONObject result = VoiceLaunchService.nativeCompanion(operation, arguments);
+                        return success(id, toolResult(result, !result.optBoolean("ok")));
+                    } catch (Exception e) {
+                        if (e instanceof InterruptedException) Thread.currentThread().interrupt();
+                        return success(id, toolResult(new JSONObject().put("operation", operation)
+                                .put("stage", "companion_action").put("code", "ACTION_ERROR")
+                                .put("attempts", 1).put("exceptionType", e.getClass().getSimpleName())
+                                .put("recovery", "Inspect visible UI. Never repeat a potentially sent message blindly."), true));
+                    }
+                }
                 if (!"get_device_status".equals(operation) && !"get_current_time".equals(operation)
                         && !"get_battery_status".equals(operation) && !"get_screenshot".equals(operation)) {
                     return error(id, -32602, "Unknown tool");
@@ -237,6 +256,31 @@ final class NativeMcpServer implements AutoCloseable {
     }
 
     /** Retry only safe read-only diagnostics; do not extend this to sending or editing. */
+    private static boolean isCompanionOperation(String name) {
+        return "open_companion".equals(name) || "get_companion_ui".equals(name)
+                || "open_saved_messages".equals(name) || "prepare_companion_message".equals(name)
+                || "send_companion_message".equals(name);
+    }
+
+    private static JSONObject companionTool(String name, String description, boolean text, boolean requestId) throws JSONException {
+        JSONObject properties = new JSONObject().put("app", new JSONObject().put("type", "string")
+                .put("enum", new JSONArray().put("gemini").put("telegram")));
+        JSONArray required = new JSONArray().put("app");
+        if (text) {
+            properties.put("text", new JSONObject().put("type", "string").put("maxLength", 4000));
+            required.put("text");
+        }
+        if (requestId) {
+            properties.put("requestId", new JSONObject().put("type", "string")
+                    .put("pattern", "^[A-Za-z0-9_-]{16,80}$"));
+            required.put("requestId");
+        }
+        return new JSONObject().put("name", name).put("description", description)
+                .put("inputSchema", new JSONObject().put("type", "object").put("properties", properties)
+                        .put("required", required).put("additionalProperties", false))
+                .put("annotations", new JSONObject().put("readOnlyHint", "get_companion_ui".equals(name)));
+    }
+
     private static JSONObject readOnlyTool(String name, String description) throws JSONException {
         return new JSONObject().put("name", name).put("description", description)
                 .put("inputSchema", new JSONObject().put("type", "object")
