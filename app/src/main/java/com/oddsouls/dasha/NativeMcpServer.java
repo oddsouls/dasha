@@ -208,16 +208,27 @@ final class NativeMcpServer implements AutoCloseable {
                 return success(id, new JSONObject().put("tools", new JSONArray()
                         .put(readOnlyTool("get_device_status", "Read display, lock, proximity, pocket-mode, battery and phone clock."))
                         .put(readOnlyTool("get_current_time", "Read the phone clock, time zone, UTC offset and Unix timestamp."))
-                        .put(readOnlyTool("get_battery_status", "Read battery charge, current, voltage and net battery power."))));
+                        .put(readOnlyTool("get_battery_status", "Read battery charge, current, voltage and net battery power."))
+                        .put(readOnlyTool("get_screenshot", "Capture a fresh screenshot when unlocked and Android permits."))));
             case "tools/call":
                 String operation = params == null ? "" : params.optString("name");
                 if (!"get_device_status".equals(operation) && !"get_current_time".equals(operation)
-                        && !"get_battery_status".equals(operation)) {
+                        && !"get_battery_status".equals(operation) && !"get_screenshot".equals(operation)) {
                     return error(id, -32602, "Unknown tool");
                 }
                 JSONObject args = params.optJSONObject("arguments");
                 if (params.has("arguments") && (args == null || args.length() != 0)) {
                     return error(id, -32602, "Expected empty arguments");
+                }
+                if ("get_screenshot".equals(operation)) {
+                    try { return success(id, VoiceLaunchService.captureNativeScreenshot()); }
+                    catch (Exception e) {
+                        if (e instanceof InterruptedException) Thread.currentThread().interrupt();
+                        return success(id, toolResult(new JSONObject().put("operation", operation)
+                                .put("stage", "android_capture").put("code", "SCREENSHOT_FAILED")
+                                .put("attempts", 1).put("exceptionType", e.getClass().getSimpleName())
+                                .put("recovery", "Check accessibility, unlocked state and capture permission."), true));
+                    }
                 }
                 return success(id, readWithRetry(operation));
             default:
