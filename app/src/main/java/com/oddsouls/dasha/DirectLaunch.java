@@ -55,7 +55,7 @@ final class DirectLaunch {
     private DirectLaunch(MainActivity activity) {
         this.activity = activity;
         args = new Shizuku.UserServiceArgs(new ComponentName(activity, McpStartService.class))
-            .processNameSuffix("mcp_start").daemon(false).version(11);
+            .processNameSuffix("mcp_start").daemon(false).version(12);
     }
     private void start() {
         log("Проверяю Shizuku.");
@@ -130,8 +130,19 @@ final class DirectLaunch {
                     if (!done) running = request(binder, McpStartService.MCP_STATUS);
                 }
             }
+            String companions = "";
+            if (running && !done) {
+                boolean gemini = request(binder, McpStartService.GEMINI_START);
+                if (done) return;
+                Thread.sleep(800);
+                if (done) return;
+                boolean telegram = request(binder, McpStartService.TELEGRAM_START);
+                companions = " Жанна: " + (gemini ? "запрос открытия отправлен." : "открыть не удалось.")
+                        + " Telegram: " + (telegram ? "запрос открытия отправлен." : "открыть не удалось.");
+            }
             String result = (active ? "Голосовая служба работает. " : "Голос не подтверждён. ")
-                + (running ? "Служба MCP работает." : "Проверь MCP и нажми Start Server.");
+                + (running ? "Служба MCP работает." : "Проверь MCP и нажми Start Server. Жанна и Telegram пока не открыты.")
+                + companions;
             main.post(() -> {
                 if (done) return;
                 log(result);
