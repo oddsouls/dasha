@@ -19,33 +19,30 @@ public final class MainActivity extends Activity {
     private static final String LAST_ASSISTANT_TIME = "lastAssistantTime";
     private static final int REQUEST_ASSISTANT_ROLE = 18;
     private TextView status, info;
-    private Button toggle, handover;
+    private static final String MODE_CHOSEN = "modeChosen";
+    private static boolean choosing;
+    static boolean choosing() { return choosing; }
+
+    private Button toggle;
+    private ControlCards cards;
+    private boolean settingsOpened;
     private LogPanel log;
     private boolean launch, delegate, permission, resumed;
     private final Runnable tick = this::refresh;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        if (state == null) {
-            ResidentService.takeBack();
-            recordAssistantInvocation(getIntent());
-        }
-        Panel panel = new Panel(this, "Даша");
-        handover = panel.button("", () -> {
-            if (ResidentService.delegated()) {
-                ResidentService.takeBack();
-            } else if (!VoiceLaunchService.available()) {
-                android.widget.Toast.makeText(this, R.string.voice_access, android.widget.Toast.LENGTH_LONG).show();
-            } else {
-                launch = delegate = true;
-                startMonitoring();
-            }
-            refresh();
-        });
+        if (state == null) recordAssistantInvocation(getIntent());
+        Panel panel = new Panel(this, "Управление телефоном");
+        cards = new ControlCards(this, panel, this::chooseDasha, this::chooseUser);
+        info = panel.text("");
+        panel.addView(new AccessibilityControl(this, null));
+        addCommandWord(panel);
         status = panel.text("");
         toggle = panel.button("", () -> {
             if (ResidentService.running()) {
-                launch = false;
+                launch = delegate = false;
+                rememberChoice();
                 ResidentService.stop(this);
             } else {
                 launch = true;
@@ -53,27 +50,76 @@ public final class MainActivity extends Activity {
             }
             refresh();
         });
-        panel.text("Кнопка передаёт управление голосовому ChatGPT с включённым экраном. Чтобы снова управлять телефоном, нажмите «Вернуть управление» в уведомлении или откройте Дашу.");
-        panel.text("В ручном режиме вы сами управляете телефоном. Если одновременно темно и датчик приближения закрыт, Даша гасит или затемняет экран, поддерживает голосовой ChatGPT и выполняет команды. Достаньте телефон, чтобы вернуть управление. Голосовой разговор останется открытым. Пока работает контроль, Даша удерживает телефон от сна. Кнопка питания останавливает контроль.");
-        panel.addView(new AccessibilityControl(this, null));
+        panel.text("Даша поддерживает голосовой ChatGPT и переключает приложения. Вернуть управление можно здесь или в уведомлении.");
+        panel.text("В ручном режиме Даша читает команды, пока на экране открыт голосовой ChatGPT. Если выйти из чата, Даша не будет запускать его сама. Если одновременно темно и датчик приближения закрыт, Даша гасит или затемняет экран, поддерживает голосовой ChatGPT и выполняет команды. Достаньте телефон, чтобы вернуть управление. Голосовой разговор останется открытым. Пока работает контроль, Даша удерживает телефон от сна. Кнопка питания останавливает контроль.");
         panel.button("Системный помощник", this::showAssistantSettings);
         panel.button("Предложения инструментов", () -> startActivity(new Intent(this, ToolSuggestionsActivity.class)));
-        info = panel.text("");
         panel.text(getString(R.string.app_version, BuildConfig.VERSION_CODE));
         log = new LogPanel(this, panel);
         launch = state == null ? !MENU.equals(getIntent().getAction()) : state.getBoolean("launch");
-        delegate = state != null && state.getBoolean("delegate");
+        delegate = state == null ? firstLaunch(launch) : state.getBoolean("delegate");
+        settingsOpened = state != null && state.getBoolean("settingsOpened");
         permission = state != null && state.getBoolean("permission");
     }
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        ResidentService.takeBack();
-        delegate = false;
+        settingsOpened = false;
         recordAssistantInvocation(intent);
         launch = !MENU.equals(intent.getAction());
-        if (launch && resumed) startMonitoring();
+        delegate = firstLaunch(launch);
+        if (resumed) refresh();
+    }
+
+    private boolean firstLaunch(boolean fromLauncher) {
+        return VoiceControl.initialDelegate(fromLauncher, getPreferences(MODE_PRIVATE).getBoolean(MODE_CHOSEN, false));
+    }
+
+    private void rememberChoice() {
+        getPreferences(MODE_PRIVATE).edit().putBoolean(MODE_CHOSEN, true).apply();
+    }
+
+    private void chooseDasha() {
+        settingsOpened = false;
+        launch = delegate = true;
+        refresh();
+    }
+
+    private void chooseUser() {
+        delegate = false;
+        rememberChoice();
+        ResidentService.takeBack();
+        launch = !ResidentService.running();
+        refresh();
+    }
+
+    private void addCommandWord(Panel panel) {
+        panel.text("Служебное слово для тихих команд").setTextSize(18);
+        android.widget.EditText field = new android.widget.EditText(this);
+        field.setSingleLine();
+        field.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        field.setHint(VoiceText.DEFAULT_WORD);
+        field.setText(ResidentService.commandWord(this));
+        field.setContentDescription("Служебное слово Даши");
+        panel.addView(field);
+        panel.button("Сохранить слово", () -> {
+            String word = field.getText().toString().trim();
+            if (!VoiceText.validWord(word)) {
+                field.setError("Введите одно слово из 2–24 русских или английских букв.");
+                return;
+            }
+            getSharedPreferences("voice", MODE_PRIVATE).edit().putString("word", word).apply();
+            field.setText(word);
+            field.clearFocus();
+            getSystemService(android.view.inputmethod.InputMethodManager.class)
+                    .hideSoftInputFromWindow(field.getWindowToken(), 0);
+            ResidentService.checkNow();
+            android.widget.Toast.makeText(this, "Слово сохранено. Даша обновит инструкцию в голосовом чате.",
+                    android.widget.Toast.LENGTH_SHORT).show();
+        });
+        panel.setFocusableInTouchMode(true);
+        panel.requestFocus();
     }
 
     private void requestAssistantRole() {
@@ -171,6 +217,7 @@ public final class MainActivity extends Activity {
             info.setText(R.string.voice_locked);
             return;
         }
+        if (!VoiceLaunchService.available()) return;
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
                 != PackageManager.PERMISSION_GRANTED && !getPreferences(MODE_PRIVATE).getBoolean("asked", false)) {
             permission = true;
@@ -179,6 +226,11 @@ public final class MainActivity extends Activity {
             return;
         }
         boolean monitoring = ResidentService.start(this, delegate);
+        if (monitoring && delegate) {
+            rememberChoice();
+            choosing = false;
+            finish();
+        }
         launch = delegate = false;
         if (!monitoring || !VoiceLaunchService.available()) {
             int warning = monitoring ? R.string.voice_access : R.string.voice_failed;
@@ -199,29 +251,36 @@ public final class MainActivity extends Activity {
         state.putBoolean("launch", launch);
         state.putBoolean("delegate", delegate);
         state.putBoolean("permission", permission);
+        state.putBoolean("settingsOpened", settingsOpened);
         super.onSaveInstanceState(state);
     }
 
     @Override protected void onResume() {
         super.onResume();
-        resumed = true;
+        choosing = resumed = true;
         refresh();
     }
     @Override protected void onPause() {
-        resumed = false;
+        choosing = resumed = false;
         status.removeCallbacks(tick);
         super.onPause();
     }
     private void refresh() {
         status.removeCallbacks(tick);
         if (!resumed) return;
-        handover.setText(ResidentService.delegated() ? "Вернуть управление"
-                : "Передать управление голосовому ChatGPT");
+        cards.select(delegate || ResidentService.delegated() || ResidentService.automatic());
         status.setText(ResidentService.details());
         log.refresh();
-        toggle.setText(ResidentService.running() ? "Остановить контроль" : "Включить датчики");
+        toggle.setText(ResidentService.running() ? "Остановить контроль" : "Включить контроль");
+        boolean available = VoiceLaunchService.available();
+        if (!settingsOpened && VoiceLaunchService.unlocked(this)) {
+            settingsOpened = true;
+            if (!available && !AccessibilityControl.enabled(this)) AccessibilityControl.openSettings(this);
+        }
+        info.setText(!available ? getString(R.string.voice_access) : ResidentService.delegated() || delegate
+                ? "Даша запускает голос и переключает приложения."
+                : "Вы переключаете приложения. Даша читает команды в открытом голосовом чате.");
         if (launch) startMonitoring();
-        else info.setText(VoiceLaunchService.available() ? "" : getString(R.string.voice_access));
         status.postDelayed(tick, 750);
     }
 }

@@ -35,8 +35,12 @@ public final class ResidentService extends Service {
     private int scans, instructionCount;
     private long instructionAt;
 
+    static String commandWord(Context context) {
+        return context.getSharedPreferences("voice", MODE_PRIVATE).getString("word", VoiceText.DEFAULT_WORD);
+    }
+
     static void instructionsSubmitted() {
-        if (!automatic()) return;
+        if (!running()) return;
         current.instructionCount++;
         current.instructionAt = SystemClock.elapsedRealtime();
     }
@@ -79,7 +83,7 @@ public final class ResidentService extends Service {
 
     static void chatChanged() {
         ResidentService host = current;
-        if (!automatic() || host.immediate) return;
+        if (host == null || host.sensors == null || host.immediate) return;
         long elapsed = SystemClock.uptimeMillis() - host.checkedAt;
         long interval = 250;
         host.main.removeCallbacks(host.monitor);
@@ -110,8 +114,8 @@ public final class ResidentService extends Service {
                 }
                 if (voice != null && ChargeBridge.current == null && !CompanionFlow.active()
                         && control.beginSession(maskVisible)) voice.requestVoiceLaunch();
-                text = !control.pocket() && !control.delegated() ? "Ручной режим · слежу за датчиками"
-                        : voice == null ? getString(R.string.voice_access)
+                text = voice == null ? getString(R.string.voice_access)
+                        : !control.pocket() && MainActivity.choosing() ? "Выберите, кто управляет телефоном"
                         : control.pocket() && !maskVisible ? "Не удалось закрыть экран. Автоматизация приостановлена."
                         : CompanionFlow.active() ? CompanionFlow.status
                         : ChargeBridge.current != null ? ChargeBridge.current.status : voice.checkVoice();
@@ -124,13 +128,14 @@ public final class ResidentService extends Service {
                 refresh();
             }
             if (immediate) return;
-            long interval = !automatic() ? 4000 : voice != null && voice.recovering() ? 500 : 2000;
+            long interval = voice != null && voice.recovering() ? 500 : 2000;
             main.postDelayed(this, interval);
         }
     };
 
     static boolean automatic() {
-        return current != null && current.control.enabled(current.maskVisible);
+        return current != null && current.control.enabled(current.maskVisible)
+                && (current.control.pocket() || !MainActivity.choosing());
     }
 
     static boolean delegated() {
@@ -142,7 +147,7 @@ public final class ResidentService extends Service {
         ResidentService host = current;
         host.control.takeBack();
         VoiceLaunchService voice = VoiceLaunchService.connected();
-        if (voice != null) voice.cancelTasks();
+        if (voice != null) voice.manualControl();
         host.refresh();
         checkNow();
     }
@@ -318,7 +323,8 @@ public final class ResidentService extends Service {
         control.takeBack();
         VoiceLaunchService voice = VoiceLaunchService.connected();
         if (voice != null) {
-            voice.cancelTasks();
+            if (current == this) voice.manualControl();
+            else voice.cancelTasks();
             voice.hidePocketMask();
         }
         maskVisible = false;

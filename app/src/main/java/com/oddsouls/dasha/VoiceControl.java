@@ -13,6 +13,17 @@ final class VoiceControl {
         return pocket ? maskVisible : delegated;
     }
 
+    enum Check { IDLE, READ, RECOVER }
+
+    static Check check(boolean automatic, boolean chatVisible, boolean voice) {
+        if (chatVisible && voice) return Check.READ;
+        return automatic ? Check.RECOVER : Check.IDLE;
+    }
+
+    static boolean initialDelegate(boolean launch, boolean alreadyChosen) {
+        return launch && !alreadyChosen;
+    }
+
     void delegate() {
         if (pocket || delegated) return;
         delegated = true;

@@ -10,6 +10,8 @@ final class VoiceCommands {
     private final VoiceLaunchService service;
     private String id;
     private String result;
+    private long previousQuestion;
+    private String word;
     private String rememberedPackage;
     private long retryAt;
     private int conversation = -1;
@@ -26,19 +28,28 @@ final class VoiceCommands {
         retryAt = 0;
     }
 
-    private static String setup(String token) {
-        return VoiceCommand.instructions(token) + " For this setup only, say exactly this in Russian and wait: " + VoiceCommand.GREETING;
+    private void updateWord() {
+        String current = ResidentService.commandWord(service);
+        if (!current.equals(word)) {
+            word = current;
+            refreshInstructions();
+        }
+    }
+
+    private String setup(String token) {
+        return VoiceCommand.instructions(word, token) + " For this setup only, say exactly this in Russian and wait: " + VoiceCommand.GREETING;
     }
 
     boolean resumeSetup(WindowUi ui) {
         if (running || ui.blocked || ui.generating || !ui.draft || result != null
                 || SystemClock.elapsedRealtime() < retryAt) return false;
+        updateWord();
         String token = null;
         String draft = null;
         for (AccessibilityNodeInfo node : ui.nodes) {
             if (!node.isEditable() || !node.isEnabled()) continue;
             String value = WindowUi.contents(node);
-            String candidate = VoiceSignal.setupId(value);
+            String candidate = VoiceText.setupId(value);
             if (candidate == null || !setup(candidate).equals(value)) continue;
             if (draft != null) return false;
             draft = value;
@@ -55,7 +66,9 @@ final class VoiceCommands {
     }
 
     private void ready(String token, boolean instructions) {
-        if (instructions) ResidentService.instructionsSubmitted();
+        if (instructions) {
+            ResidentService.instructionsSubmitted();
+        }
         id = token;
         result = null;
         initialized = true;
@@ -63,7 +76,29 @@ final class VoiceCommands {
         retryAt = 0;
     }
 
+    private static VoiceText.Scan scanCommands(WindowUi ui, String word, String id) {
+        VoiceText.Scan scan = new VoiceText.Scan(word, id);
+        android.graphics.Rect bounds = new android.graphics.Rect();
+        android.graphics.Rect screen = ui.screen;
+        int width = screen.right - screen.left;
+        if (width <= 0) return scan;
+        for (AccessibilityNodeInfo node : ui.nodes) {
+            if (node.isEditable() || node.isPassword()) continue;
+            CharSequence value = node.getText();
+            if ((value == null || value.length() == 0) && !node.isClickable()) value = node.getContentDescription();
+            if (value == null || value.length() == 0) continue;
+            node.getBoundsInScreen(bounds);
+            if (bounds.isEmpty() || bounds.bottom <= screen.top || bounds.top >= screen.bottom) continue;
+            int left = (bounds.left - screen.left) * 100 / width;
+            // Right-aligned text bubbles are user turns. Toolbar descriptions are not.
+            if (left >= 18 && (node.getText() == null || node.isClickable())) continue;
+            scan.observe(value.toString(), left, bounds.top, node.hashCode());
+        }
+        return scan;
+    }
+
     String poll(WindowUi ui, boolean busy) {
+        updateWord();
         long now = SystemClock.elapsedRealtime();
         if (now < retryAt && ChargeBridge.current == null && !initialized)
             return "Инструкция не подтверждена · " + ChargeBridge.lastStatus.split("\n", 2)[0];
@@ -88,10 +123,11 @@ final class VoiceCommands {
             retryAt = now + 30_000;
             String message;
             if (result == null) {
+                previousQuestion = scanCommands(ui, word, nextId).question();
                 message = setup(nextId);
             } else {
-                message = result + "\n\n" + (refreshInstructions ? VoiceCommand.instructions(nextId)
-                        : VoiceCommand.signals(nextId)) + " " + VoiceCommand.SPEECH_RULE;
+                message = result + "\n\n" + (refreshInstructions ? VoiceCommand.instructions(word, nextId)
+                        : VoiceCommand.signals(word, nextId));
             }
             ChargeBridge.voiceReply(service, ui.id, message, delivered -> {
                 if (delivered) {
@@ -103,33 +139,10 @@ final class VoiceCommands {
             return "Голос включён · связываю Дашу с чатом";
         }
         ResidentService.commandsScanned();
-        VoiceCommand command = null;
-        VoiceSignal signal = new VoiceSignal(id);
-        boolean incomplete = false;
-        for (AccessibilityNodeInfo node : ui.nodes) {
-            if (node.isEditable()) continue;
-            VoiceCommand found = signal.read(node.getText());
-            CharSequence desc = node.getContentDescription();
-            if (found == null && desc != null && !desc.toString().contentEquals(node.getText() == null ? "" : node.getText()))
-                found = signal.read(desc);
-            if (found == null) {
-                incomplete |= VoiceCommand.unreadableRequest(node.getText(), id)
-                        || VoiceCommand.unreadableRequest(node.getContentDescription(), id);
-                continue;
-            }
-            if (command != null && !command.same(found)) {
-                String conflict = "Вижу разные команды с одним номером · жду однозначный запрос";
-                ResidentService.toolError(conflict);
-                return conflict;
-            }
-            command = found;
-        }
-        if (command == null && incomplete) {
-            String warning = "Запрос ChatGPT обрезан или имеет неверный формат. Действие не выполнялось.";
-            ResidentService.toolError(warning);
-            return warning;
-        }
+        VoiceText.Scan scan = scanCommands(ui, word, id);
+        VoiceCommand command = scan.request(previousQuestion);
         if (command != null && ui.belongs(service.getRootInActiveWindow())) {
+            previousQuestion = scan.question();
             id = null;
             try {
                 ResidentService.toolError("");
@@ -151,6 +164,10 @@ final class VoiceCommands {
     private void execute(VoiceCommand command, int window) {
         if (command.error != null || VoiceCommand.LIST.equals(command.method)) {
             complete(command, "", true);
+            return;
+        }
+        if (!ResidentService.automatic() && command.tool.switchesApp()) {
+            complete(command, "Телефоном управляет пользователь. Для переключения приложений выберите «Даша» в настройках Даши.", false);
             return;
         }
         switch (command.tool) {

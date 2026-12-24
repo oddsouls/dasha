@@ -53,13 +53,18 @@ final class AccessibilityControl extends Button {
     }
 
     static void openSettings(Activity host) {
+        String service = new ComponentName(host, VoiceLaunchService.class).flattenToString();
         try {
             host.startActivity(new Intent("android.settings.ACCESSIBILITY_DETAILS_SETTINGS")
-                    .putExtra(Intent.EXTRA_COMPONENT_NAME,
-                            new ComponentName(host, VoiceLaunchService.class).flattenToString()));
+                    .putExtra(Intent.EXTRA_COMPONENT_NAME, service));
         } catch (android.content.ActivityNotFoundException | SecurityException unavailable) {
             try {
-                host.startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                // Some Settings implementations can scroll to and highlight a named preference.
+                android.os.Bundle args = new android.os.Bundle();
+                args.putString(":settings:fragment_args_key", service);
+                host.startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                        .putExtra(":settings:fragment_args_key", service)
+                        .putExtra(":settings:show_fragment_args", args));
                 Toast.makeText(host, R.string.accessibility_choose, Toast.LENGTH_LONG).show();
             } catch (android.content.ActivityNotFoundException | SecurityException inaccessible) {
                 Toast.makeText(host, R.string.accessibility_manual, Toast.LENGTH_LONG).show();

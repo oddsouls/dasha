@@ -239,17 +239,31 @@ public final class VoiceLaunchService extends AccessibilityService {
         launchPending = true;
     }
 
-    boolean recovering() { return launchPending && !external; }
+    void manualControl() {
+        if (external) {
+            cancelTasks();
+            return;
+        }
+        // Keep the live chat and its current command set when leaving the pocket.
+        pendingMethod = null;
+        back.clear();
+        launchPending = false;
+        policy = new VoicePolicy();
+    }
+
+    boolean recovering() { return ResidentService.automatic() && launchPending && !external; }
 
     String checkVoice() {
-        if (!ResidentService.automatic() || !unlocked(this)) return "Ручной режим";
+        if (!ResidentService.running() || !unlocked(this)) return "Контроль приостановлен";
+        boolean automatic = ResidentService.automatic();
         if (external) return "Даша выполняет поручение";
         AccessibilityNodeInfo root = getRootInActiveWindow();
         long now = SystemClock.elapsedRealtime();
         if (ResidentService.delegated() && root != null && "com.android.systemui".equals(String.valueOf(root.getPackageName())))
             return "Управление доступно в уведомлении Даши";
-        if (root == null || !CHAT.equals(String.valueOf(root.getPackageName())))
-            return resumeChat(now);
+        if (root == null || !CHAT.equals(String.valueOf(root.getPackageName()))
+                || (!automatic && !root.isVisibleToUser()))
+            return automatic ? resumeChat(now) : "Ручной режим · жду голосовой ChatGPT на экране";
         checks++;
         WindowUi ui = new WindowUi(root);
         boolean composer = false;
@@ -265,20 +279,33 @@ public final class VoiceLaunchService extends AccessibilityService {
         boolean busy = ui.draft || unavailable;
         boolean live = ui.has(VoicePolicy::active);
         boolean muted = ui.has(VoicePolicy::muted);
-        back.check(true, false, true, live || muted, now);
+        VoiceControl.Check check = VoiceControl.check(automatic, true, live || muted);
+        if (check == VoiceControl.Check.IDLE) {
+            if (voiceWasVisible && !busy && start != null) {
+                commands.refreshInstructions();
+                voiceWasVisible = false;
+            }
+            lastCheck = "Ручной режим · голосовой чат не виден";
+            return lastCheck;
+        }
+        back.check(automatic, false, true, live || muted, now);
         if (!live && !muted && !busy && (composer || start != null) && voiceWasVisible) {
             ErrorLog.write(this, "Пропали признаки голосового режима. Проверяю повторный запуск.");
             commands.refreshInstructions();
             launchPending = true;
             voiceWasVisible = false;
         }
-        if (live || muted) {
+        if (check == VoiceControl.Check.READ) {
             pendingMethod = null;
             ResidentService.voiceSeen();
             voiceWasVisible = true;
             launchPending = false;
             launchStatus = "Голосовой режим подтверждён";
             if (!unavailable && commands.resumeSetup(ui)) return "Отправляю инструкцию Даши";
+            if (!automatic) {
+                lastCheck = "Ручной режим · " + commands.poll(ui, busy) + (muted ? " · микрофон выключен" : "");
+                return lastCheck;
+            }
         }
         String state = evaluate(ui, start, live, muted, busy, composer, now);
         if (!state.equals(lastCheck) && !live && !muted && (ui.blocked || ui.draft || ui.has(VoicePolicy::attachment)))

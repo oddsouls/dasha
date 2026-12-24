@@ -6,6 +6,22 @@ import static org.junit.Assert.*;
 public class VoiceControlTest {
     private final VoiceControl control = new VoiceControl();
 
+    @Test public void delegateByDefaultOnlyOnFirstLaunch() {
+        assertTrue(VoiceControl.initialDelegate(true, false));
+        assertFalse(VoiceControl.initialDelegate(false, false));
+        assertFalse(VoiceControl.initialDelegate(true, true));
+    }
+
+    @Test public void manualReadsOnlyAnAlreadyVisibleVoiceSession() {
+        assertEquals(VoiceControl.Check.READ, VoiceControl.check(false, true, true));
+        assertEquals(VoiceControl.Check.IDLE, VoiceControl.check(false, true, false));
+        assertEquals(VoiceControl.Check.IDLE, VoiceControl.check(false, false, false));
+        assertEquals(VoiceControl.Check.IDLE, VoiceControl.check(false, false, true));
+        assertEquals(VoiceControl.Check.READ, VoiceControl.check(true, true, true));
+        assertEquals(VoiceControl.Check.RECOVER, VoiceControl.check(true, true, false));
+        assertEquals(VoiceControl.Check.RECOVER, VoiceControl.check(true, false, false));
+    }
+
     @Test public void buttonDelegatesImmediatelyWithoutTouchingDisplay() {
         assertFalse(control.enabled(true));
         control.delegate();
