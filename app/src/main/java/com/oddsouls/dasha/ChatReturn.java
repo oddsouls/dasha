@@ -1,23 +1,25 @@
 package com.oddsouls.dasha;
 
-/** Resume the voice task immediately, only from the app involved in this command. */
+/** Only an active voice session owns the foreground. All calls run on the main thread. */
 final class ChatReturn {
-    enum Step { NONE, RESUME, WAIT }
-    private String source;
+    enum Step { NONE, RESUME, WAIT, LINK, ASSIST }
     private long retryAt;
+    private int attempts;
 
-    void schedule(String pkg) {
-        source = pkg;
+    void clear() {
+        attempts = 0;
         retryAt = 0;
     }
 
-    boolean pending() { return source != null; }
-    void clear() { source = null; }
-
-    Step check(String foreground, long now) {
-        if (source == null || !source.equals(foreground)) return Step.NONE;
+    Step check(boolean enabled, boolean executing, boolean chat, boolean voice, long now) {
+        if (!enabled || voice) clear();
+        if (!enabled || executing || chat || voice) return Step.NONE;
         if (now < retryAt) return Step.WAIT;
-        retryAt = now + 1500;
-        return Step.RESUME;
+        retryAt = now + (attempts == 0 ? 1500 : attempts < 4 ? 3000 : 12000);
+        switch (attempts++ % 3) {
+            case 0: return Step.RESUME;
+            case 1: return Step.LINK;
+            default: return Step.ASSIST;
+        }
     }
 }

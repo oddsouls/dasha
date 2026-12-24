@@ -6,6 +6,8 @@ import android.os.*;
 
 public final class ResidentService extends Service {
     private static final String CHANNEL = "dasha_resident_v2";
+    private static final String DELEGATE = "delegate";
+    private static final String TAKE_BACK = "take_back";
     private static final String STOP = "stop";
     private static final String SHOT = "shot";
     private static ResidentService current;
@@ -24,12 +26,20 @@ public final class ResidentService extends Service {
         host.powerMeter.request(callback);
     }
     private boolean registered;
-    private boolean pocketActive;
+    private final VoiceControl control = new VoiceControl();
     private boolean maskVisible;
     private long checkedAt;
+    private boolean immediate;
     private String failure = "";
     private long checkedVoice, checkedCommands;
-    private int scans;
+    private int scans, instructionCount;
+    private long instructionAt;
+
+    static void instructionsSubmitted() {
+        if (!automatic()) return;
+        current.instructionCount++;
+        current.instructionAt = SystemClock.elapsedRealtime();
+    }
 
     static void voiceSeen() {
         if (current != null) current.checkedVoice = SystemClock.elapsedRealtime();
@@ -63,14 +73,15 @@ public final class ResidentService extends Service {
         ResidentService host = current;
         if (host == null || host.sensors == null) return;
         host.main.removeCallbacks(host.monitor);
+        host.immediate = true;
         host.main.post(host.monitor);
     }
 
     static void chatChanged() {
         ResidentService host = current;
-        if (host == null) return;
+        if (!automatic() || host.immediate) return;
         long elapsed = SystemClock.uptimeMillis() - host.checkedAt;
-        long interval = host.pocket() ? 750 : 250;
+        long interval = 250;
         host.main.removeCallbacks(host.monitor);
         host.main.postDelayed(host.monitor, Math.max(0, interval - elapsed));
     }
@@ -82,6 +93,7 @@ public final class ResidentService extends Service {
     private final Runnable monitor = new Runnable() {
         @Override public void run() {
             if (current != ResidentService.this) return;
+            immediate = false;
             checkedAt = SystemClock.uptimeMillis();
             VoiceLaunchService voice = VoiceLaunchService.connected();
             if (!VoiceLaunchService.unlocked(ResidentService.this)) {
@@ -89,12 +101,18 @@ public final class ResidentService extends Service {
                 return;
             }
             sensors.reconnectMissing();
-            if (pocketActive && !maskVisible && voice != null) {
-                maskVisible = voice.showPocketMask();
-            }
             String text;
             try {
-                text = voice == null ? getString(R.string.voice_access)
+                if (control.pocket() && !maskVisible && voice != null) {
+                    maskVisible = voice.showPocketMask();
+                    if (maskVisible) ErrorLog.write(ResidentService.this, displayStatus());
+                    else ErrorLog.write(ResidentService.this, "Не удалось закрыть экран. Автоматизация приостановлена.");
+                }
+                if (voice != null && ChargeBridge.current == null && !CompanionFlow.active()
+                        && control.beginSession(maskVisible)) voice.requestVoiceLaunch();
+                text = !control.pocket() && !control.delegated() ? "Ручной режим · слежу за датчиками"
+                        : voice == null ? getString(R.string.voice_access)
+                        : control.pocket() && !maskVisible ? "Не удалось закрыть экран. Автоматизация приостановлена."
                         : CompanionFlow.active() ? CompanionFlow.status
                         : ChargeBridge.current != null ? ChargeBridge.current.status : voice.checkVoice();
             } catch (RuntimeException unavailable) {
@@ -105,13 +123,35 @@ public final class ResidentService extends Service {
                 last = text;
                 refresh();
             }
-            main.postDelayed(this, pocket() ? 4000 : 2000);
+            if (immediate) return;
+            long interval = !automatic() ? 4000 : voice != null && voice.recovering() ? 500 : 2000;
+            main.postDelayed(this, interval);
         }
     };
 
-    static boolean start(Context context) {
+    static boolean automatic() {
+        return current != null && current.control.enabled(current.maskVisible);
+    }
+
+    static boolean delegated() {
+        return current != null && current.control.delegated();
+    }
+
+    static void takeBack() {
+        if (!delegated()) return;
+        ResidentService host = current;
+        host.control.takeBack();
+        VoiceLaunchService voice = VoiceLaunchService.connected();
+        if (voice != null) voice.cancelTasks();
+        host.refresh();
+        checkNow();
+    }
+
+    static boolean start(Context context, boolean delegate) {
         try {
-            context.startForegroundService(new Intent(context, ResidentService.class));
+            Intent intent = new Intent(context, ResidentService.class);
+            if (delegate) intent.setAction(DELEGATE);
+            context.startForegroundService(intent);
             return true;
         } catch (RuntimeException blocked) {
             ErrorLog.write(context, "Запуск службы · " + blocked.getClass().getSimpleName());
@@ -130,16 +170,18 @@ public final class ResidentService extends Service {
         if (host == null) return;
         ErrorLog.write(host, "Android отключил службу Accessibility Даши.");
         host.maskVisible = false;
-        host.main.removeCallbacks(host.monitor);
-        host.main.post(host.monitor);
+        host.control.disconnected();
+        checkNow();
     }
 
-    private boolean pocket() { return pocketActive; }
+    private String mode() {
+        return control.pocket() ? "Карманный режим" : control.delegated() ? "Управляет ChatGPT" : "Ручной режим";
+    }
 
     private String displayStatus() {
-        if (pocketActive && !maskVisible && (proximity == null || !proximity.isHeld()))
+        if (control.pocket() && !maskVisible && (proximity == null || !proximity.isHeld()))
             return "Android не разрешил погасить или затемнить экран.";
-        if (pocketActive && maskVisible && (proximity == null || !proximity.isHeld()))
+        if (control.pocket() && maskVisible && (proximity == null || !proximity.isHeld()))
             return "Включено резервное затемнение.";
         if (proximity == null) return "Для затемнения используется Accessibility.";
         return "";
@@ -151,11 +193,12 @@ public final class ResidentService extends Service {
         String wake = host.awake != null && host.awake.isHeld() ? "" : "\nУдержание экрана недоступно.";
         String display = host.displayStatus();
         VoiceLaunchService voice = VoiceLaunchService.connected();
-        return host.withFailure() + "\n" + (host.pocket() ? "В кармане" : "Обычный режим") + " · "
+        return host.withFailure() + "\n" + host.mode() + " · "
                 + host.sensors.details() + wake + (display.isEmpty() ? "" : "\n" + display)
                 + (host.powerMeter == null ? "" : "\n" + host.powerMeter.status())
                 + (voice == null ? "\nСлужба Accessibility не подключена" : voice.diagnostics())
                 + "\nГолос подтверждён — " + age(host.checkedVoice)
+                + "\nОтправок списка команд — " + host.instructionCount + " · последняя — " + age(host.instructionAt)
                 + "\nПроверок команд — " + host.scans + " · последняя — " + age(host.checkedCommands);
     }
 
@@ -163,7 +206,7 @@ public final class ResidentService extends Service {
     @Override public void onCreate() {
         super.onCreate();
         current = this;
-        last = "Проверяю ChatGPT";
+        last = "Ручной режим · слежу за датчиками";
         getSystemService(NotificationManager.class).createNotificationChannel(
                 new NotificationChannel(CHANNEL, "Даша", NotificationManager.IMPORTANCE_LOW));
         startForeground(10, notification());
@@ -213,19 +256,16 @@ public final class ResidentService extends Service {
     }
 
     void setPocket(boolean active) {
-        if (current != this || active == pocketActive) return;
+        if (current != this || active == control.pocket()) return;
         if (active) {
             if (!VoiceLaunchService.unlocked(this)) return;
-            pocketActive = true;
+            control.setPocket(true);
             acquire(cpu);
-            VoiceLaunchService voice = VoiceLaunchService.connected();
-            maskVisible = voice != null && voice.showPocketMask();
             acquire(proximity);
-            ErrorLog.write(this, displayStatus());
         } else {
             releasePocket();
-            chatChanged();
         }
+        checkNow();
         if (powerMeter != null) powerMeter.modeChanged();
         refresh();
     }
@@ -239,11 +279,14 @@ public final class ResidentService extends Service {
         Notification.Builder builder = new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.ic_dasha_notification).setContentIntent(menu)
                 .setOngoing(true).setOnlyAlertOnce(true)
-                .setContentTitle(pocket() ? "Даша · В кармане" : "Даша · Контроль голоса")
+                .setContentTitle("Даша · " + mode())
                 .setContentText(failure.isEmpty() ? last : "Ошибка Даши · раскройте уведомление")
                 .setStyle(new Notification.BigTextStyle().bigText(withFailure()
                         + "\nНажмите для управления."));
-        if (Build.VERSION.SDK_INT >= 34) builder.addAction(new Notification.Action.Builder(null,
+        if (control.delegated()) builder.addAction(new Notification.Action.Builder(null,
+                "Вернуть управление", PendingIntent.getService(this, 3,
+                new Intent(this, ResidentService.class).setAction(TAKE_BACK), flags)).build());
+        else if (!control.pocket() && Build.VERSION.SDK_INT >= 34) builder.addAction(new Notification.Action.Builder(null,
                 "Снимок в ChatGPT", PendingIntent.getService(this, 2,
                 new Intent(this, ResidentService.class).setAction(SHOT), flags)).build());
         builder.addAction(new Notification.Action.Builder(null, "Остановить", stop).build());
@@ -257,17 +300,27 @@ public final class ResidentService extends Service {
     @Override public int onStartCommand(Intent intent, int flags, int id) {
         if (current == this && intent != null) {
             if (intent.getAction() == null) checkNow();
+            else if (DELEGATE.equals(intent.getAction())) {
+                if (VoiceLaunchService.available()) control.delegate();
+                else toolError(getString(R.string.voice_access));
+                refresh();
+                checkNow();
+            } else if (TAKE_BACK.equals(intent.getAction())) takeBack();
             else if (STOP.equals(intent.getAction())) halt();
-            else if (SHOT.equals(intent.getAction()) && Build.VERSION.SDK_INT >= 34)
+            else if (SHOT.equals(intent.getAction()) && !control.pocket() && !control.delegated() && Build.VERSION.SDK_INT >= 34)
                 WindowShot.request(VoiceLaunchService.connected());
         }
         return START_NOT_STICKY;
     }
 
     private void releasePocket() {
-        pocketActive = false;
+        control.setPocket(false);
+        control.takeBack();
         VoiceLaunchService voice = VoiceLaunchService.connected();
-        if (voice != null) voice.hidePocketMask();
+        if (voice != null) {
+            voice.cancelTasks();
+            voice.hidePocketMask();
+        }
         maskVisible = false;
         if (proximity != null && proximity.isHeld()) proximity.release();
         if (cpu != null && cpu.isHeld()) cpu.release();
@@ -283,8 +336,6 @@ public final class ResidentService extends Service {
         current = null;
         last = "Контроль выключен";
         main.removeCallbacks(monitor);
-        VoiceAppAction.cancel();
-        if (Build.VERSION.SDK_INT >= 34) WindowShot.cancel();
         ShotProvider.discard();
         if (sensors != null) sensors.stop();
         if (powerMeter != null) powerMeter.stop();

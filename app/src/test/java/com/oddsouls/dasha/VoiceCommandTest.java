@@ -15,14 +15,48 @@ public class VoiceCommandTest {
         assertEquals(VoiceCommand.Tool.POWER, read("Сейчас посмотрю.\nPOWER").tool);
         assertNotNull(read("POWER 30").error);
         assertEquals(VoiceCommand.Tool.POWER, VoiceCommand.Tool.find("android.get_power_consumption"));
-        assertTrue(VoiceCommand.instructions(ID).contains("POWER D" + ID));
-        assertTrue(read("TOOLS").reply("",true).contains("POWER"));
+        assertTrue(VoiceCommand.instructions(ID).contains("green for average power"));
         assertEquals(VoiceCommand.LIST, read("TOOLS").method);
-        assertTrue(read("TIME").reply("08:14", true).contains("OK D" + ID));
-        assertTrue(read("TIME").reply("Ошибка", false).contains("ERROR D" + ID));
+        assertEquals("Местное время 08:14.", read("TIME").localTime(
+                java.time.ZonedDateTime.parse("2026-12-24T08:14:00+04:00")));
+        assertEquals("Результат Даши. 08:14", read("TIME").reply("08:14", true));
+        assertTrue(read("TIME").reply("Ошибка", false).startsWith("Ошибка Даши."));
         assertTrue(read("TOOLS").reply("",true).contains("TYPEIN"));
-        assertTrue(VoiceCommand.instructions(ID).contains("TIME D" + ID));
+        assertFalse(VoiceCommand.instructions(ID).contains(ID));
         assertNull(VoiceCommand.read(VoiceCommand.instructions(ID), ID));
+    }
+
+    @Test public void silentReadingsRequireBothEdgesAndExactKey() {
+        for (String id : new String[]{ID, "00000000", "ffffffff", "11111111", "abcdef90"}) {
+            String key = VoiceSignal.key(id);
+            VoiceSignal reader = new VoiceSignal(id);
+            assertEquals(id, VoiceSignal.setupId(VoiceCommand.instructions(id)));
+            assertNull(reader.read(VoiceCommand.instructions(id)));
+            assertNull(reader.read(key));
+            assertEquals(VoiceCommand.Tool.BATTERY, reader.read("🟪" + key + "🟪").tool);
+            assertEquals(VoiceCommand.Tool.TIME, reader.read("🟦 " + key + "\n🟦").tool);
+            assertEquals(VoiceCommand.Tool.POWER, reader.read("🟩" + key + "🟩").tool);
+            assertNull(reader.read("🟪" + key + "🟩"));
+            assertNull(reader.read("🟦" + VoiceSignal.key("11111112") + "🟦"));
+            assertNull(reader.read("🟩" + key.substring(0, key.offsetByCodePoints(0, 11)) + "🟪🟩"));
+            assertNull(reader.read("🟦"));
+            assertNull(reader.read(key));
+            assertEquals(VoiceCommand.Tool.TIME, reader.read("🟦").tool);
+            assertNull(reader.read("🟦" + key));
+            assertNull(new VoiceSignal(id).read("🟦"));
+        }
+    }
+
+    @Test public void actionsKeepPayloadAndRejectOldKeys() {
+        String key = VoiceSignal.key(ID);
+        VoiceSignal reader = new VoiceSignal(ID);
+        assertEquals("Telegram", reader.read("OPEN Telegram " + key).app);
+        assertEquals("Привет 🟥", reader.read("SAVE Привет 🟥 " + key).text);
+        assertNull(reader.read("SAVE Привет " + key + " " + key));
+        assertNull(reader.read("SAVE Привет " + VoiceSignal.key("11111111")));
+        assertNull(reader.read("SAVE Привет " + key.substring(0, key.length() - 2)));
+        assertNull(reader.read("SAVE Привет" + key));
+        assertNull(reader.read("SAVE Привет 🟪" + key + "🟪"));
     }
 
     @Test public void preservePayloadAndOptionalTarget() {

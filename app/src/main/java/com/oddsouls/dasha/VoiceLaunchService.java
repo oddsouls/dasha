@@ -23,11 +23,17 @@ public final class VoiceLaunchService extends AccessibilityService {
     private static final Uri VOICE_URI = Uri.parse("https://chatgpt.com/voice");
     private static VoiceLaunchService instance;
     private View pocketMask;
-    private long homeSince = -1;
-    private long retryHome;
     private boolean voiceWasVisible;
+    private boolean external;
+    private final Runnable externalTimeout = () -> {
+        if (!external || instance != this) return;
+        String reason = "Приложение не вернуло результат. Возобновляю голос без повтора действия.";
+        ResidentService.toolError(reason);
+        cancelTasks();
+        ResidentService.checkNow();
+    };
     private boolean launchPending;
-    private int checks, clicks, homeAttempts;
+    private int checks, clicks;
     private String pendingMethod;
 
     private void retrying(String nextMethod) {
@@ -144,45 +150,68 @@ public final class VoiceLaunchService extends AccessibilityService {
         }
     }
 
-    void returnToChat(String pkg) {
-        if (CHAT.equals(pkg) || instance != this || !ResidentService.running()) return;
-        back.schedule(pkg);
-        try {
-            resumeChat(getRootInActiveWindow(), SystemClock.elapsedRealtime());
-        } catch (RuntimeException unavailable) {
-            launchStatus = "Не удалось проверить возврат в ChatGPT · повторю попытку";
-            ErrorLog.write(this, launchStatus);
-        }
+    void beginExternal() {
+        external = true;
+        back.clear();
+        ChargeBridge.MAIN.removeCallbacks(externalTimeout);
+        // Fallback only for a lost callback. Normal actions return immediately.
+        ChargeBridge.MAIN.postDelayed(externalTimeout, 26_000);
     }
 
-    private String resumeChat(AccessibilityNodeInfo root, long now) {
-        if (root == null) return null;
-        switch (back.check(String.valueOf(root.getPackageName()), now)) {
+    void endExternal() {
+        external = false;
+        ChargeBridge.MAIN.removeCallbacks(externalTimeout);
+    }
+
+    void returnToChat(String pkg) {
+        endExternal();
+        if (CHAT.equals(pkg) || instance != this || !ResidentService.automatic() || !unlocked(this)) return;
+        policy = new VoicePolicy();
+        launchPending = true;
+        try {
+            AccessibilityNodeInfo root = getRootInActiveWindow();
+            if (root == null || !CHAT.equals(String.valueOf(root.getPackageName())))
+                resumeChat(SystemClock.elapsedRealtime());
+        } catch (RuntimeException unavailable) {
+            ErrorLog.write(this, "Не удалось проверить возврат в ChatGPT · повторю попытку");
+        }
+        ResidentService.checkNow();
+    }
+
+    private String resumeChat(long now) {
+        launchPending = true;
+        switch (back.check(ResidentService.automatic(), external, false, false, now)) {
             case RESUME:
+                retrying("возврат в ChatGPT");
                 String error = requestOpen(this, CHAT);
                 launchStatus = error == null ? "Возвращаюсь в голосовой чат"
                         : "Возврат в ChatGPT. " + error + " Повторю попытку.";
                 if (error != null) ErrorLog.write(this, launchStatus);
-                return launchStatus;
-            case WAIT: return launchStatus;
-            default: return null;
+                break;
+            case LINK:
+                retrying("голосовая ссылка");
+                commands.refreshInstructions();
+                openVoice(this);
+                break;
+            case ASSIST:
+                retrying("системный ассистент");
+                commands.refreshInstructions();
+                openAssistant(this);
+                break;
+            default: break;
         }
+        return launchStatus;
     }
 
     void reset() {
+        endExternal();
+        pendingMethod = null;
         back.clear();
         policy = new VoicePolicy();
         commands = new VoiceCommands(this);
-        homeSince = -1;
-        retryHome = 0;
         voiceWasVisible = false;
         launchPending = false;
         launchStatus = "Голос ещё не запрошен";
-    }
-
-    static boolean launchConversation(Context context) {
-        if (available()) return openVoice(context) || openAssistant(context) || open(context, CHAT);
-        return openAssistant(context) || openVoice(context) || open(context, CHAT);
     }
 
     private static boolean openAssistant(Context context) {
@@ -200,53 +229,27 @@ public final class VoiceLaunchService extends AccessibilityService {
     }
 
     void requestVoiceLaunch() {
-        checks = clicks = homeAttempts = 0;
-        pendingMethod = "открытие голосового режима";
+        back.clear();
+        checks = clicks = 0;
+        pendingMethod = null;
         lastCheck = "Жду окно ChatGPT";
         policy = new VoicePolicy();
         voiceWasVisible = false;
         commands.refreshInstructions();
         launchPending = true;
-        retryHome = SystemClock.elapsedRealtime() + 5_000;
     }
 
-    private boolean homeScreen(AccessibilityNodeInfo root) {
-        android.content.pm.ResolveInfo home = getPackageManager().resolveActivity(
-                new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
-                android.content.pm.PackageManager.MATCH_DEFAULT_ONLY);
-        return root != null && home != null && home.activityInfo != null
-                && home.activityInfo.packageName.equals(String.valueOf(root.getPackageName()));
-    }
+    boolean recovering() { return launchPending && !external; }
 
     String checkVoice() {
+        if (!ResidentService.automatic() || !unlocked(this)) return "Ручной режим";
+        if (external) return "Даша выполняет поручение";
         AccessibilityNodeInfo root = getRootInActiveWindow();
         long now = SystemClock.elapsedRealtime();
-        if (root == null || !CHAT.equals(String.valueOf(root.getPackageName()))) {
-            policy.decide(now, false, false, false, false, false, false);
-            String returning = resumeChat(root, now);
-            if (returning != null) return returning;
-            boolean atLauncher = homeScreen(root);
-            if (atLauncher) {
-                if (homeSince < 0) homeSince = now;
-                if (now - homeSince >= 2000 && now >= retryHome) {
-                    retryHome = now + (homeAttempts < 2 ? 3000 : 12000);
-                    launchPending = true;
-                    commands.refreshInstructions();
-                    boolean assist = homeAttempts++ % 2 == 0;
-                    retrying(assist ? "системный ассистент" : "голосовая ссылка");
-                    if (assist) {
-                        if (!openAssistant(this)) launchConversation(this);
-                    } else launchConversation(this);
-                }
-                return launchStatus + " · повторю запуск";
-            }
-            homeSince = -1;
-            if (root == null) return "Android пока не показывает активное окно";
-            if (getPackageName().equals(String.valueOf(root.getPackageName()))) return launchStatus;
-            return "Жду возвращения в ChatGPT";
-        }
-        homeSince = -1;
-        back.clear();
+        if (ResidentService.delegated() && root != null && "com.android.systemui".equals(String.valueOf(root.getPackageName())))
+            return "Управление доступно в уведомлении Даши";
+        if (root == null || !CHAT.equals(String.valueOf(root.getPackageName())))
+            return resumeChat(now);
         checks++;
         WindowUi ui = new WindowUi(root);
         boolean composer = false;
@@ -259,11 +262,11 @@ public final class VoiceLaunchService extends AccessibilityService {
         AccessibilityNodeInfo start = ui.voiceStart();
         boolean unavailable = ui.has(VoicePolicy::attachment) || ui.generating || ui.blocked
                 || ChargeBridge.current != null || CompanionFlow.active();
-        if (!unavailable && commands.resumeSetup(ui)) return "Отправляю инструкцию Даши";
         boolean busy = ui.draft || unavailable;
         boolean live = ui.has(VoicePolicy::active);
         boolean muted = ui.has(VoicePolicy::muted);
-        if (!live && !muted && (composer || start != null) && voiceWasVisible) {
+        back.check(true, false, true, live || muted, now);
+        if (!live && !muted && !busy && (composer || start != null) && voiceWasVisible) {
             ErrorLog.write(this, "Пропали признаки голосового режима. Проверяю повторный запуск.");
             commands.refreshInstructions();
             launchPending = true;
@@ -271,12 +274,11 @@ public final class VoiceLaunchService extends AccessibilityService {
         }
         if (live || muted) {
             pendingMethod = null;
-            homeAttempts = 0;
-            retryHome = 0;
             ResidentService.voiceSeen();
             voiceWasVisible = true;
             launchPending = false;
             launchStatus = "Голосовой режим подтверждён";
+            if (!unavailable && commands.resumeSetup(ui)) return "Отправляю инструкцию Даши";
         }
         String state = evaluate(ui, start, live, muted, busy, composer, now);
         if (!state.equals(lastCheck) && !live && !muted && (ui.blocked || ui.draft || ui.has(VoicePolicy::attachment)))
@@ -328,8 +330,7 @@ public final class VoiceLaunchService extends AccessibilityService {
     @Override protected void onServiceConnected() {
         instance = this;
         if (ResidentService.running()) {
-            requestVoiceLaunch();
-            ResidentService.chatChanged();
+            ResidentService.checkNow();
         }
     }
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
@@ -338,7 +339,7 @@ public final class VoiceLaunchService extends AccessibilityService {
         if (CHAT.equals(String.valueOf(event.getPackageName()))) {
             if (android.os.Build.VERSION.SDK_INT >= 34) WindowShot.chatChanged();
             if (ChargeBridge.tree != null) ChargeBridge.tree.changed();
-            if (back.pending()) ResidentService.checkNow();
+            if (recovering()) ResidentService.checkNow();
             else ResidentService.chatChanged();
         }
     }
@@ -346,10 +347,16 @@ public final class VoiceLaunchService extends AccessibilityService {
     @Override public void onInterrupt() {
         ErrorLog.write(this, "Android прервал работу Accessibility Даши.");
         cancelTasks();
+        ResidentService.checkNow();
     }
-    private void cancelTasks() {
-        ChargeBridge.finishTest(this, "Служба Accessibility остановлена.");
-        CompanionFlow.cancel("Служба Accessibility остановлена.");
+    void cancelTasks() {
+        VoiceAppAction.cancel();
+        if (android.os.Build.VERSION.SDK_INT >= 34) WindowShot.cancel();
+        ShotProvider.discard();
+        ChargeBridge.finishTest(this, "Управление приложениями остановлено.");
+        CompanionFlow.cancel("Управление приложениями остановлено.");
+        reset();
+        if (ResidentService.automatic() && instance == this) requestVoiceLaunch();
     }
     @Override public void onDestroy() {
         hidePocketMask();

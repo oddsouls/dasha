@@ -19,16 +19,29 @@ public final class MainActivity extends Activity {
     private static final String LAST_ASSISTANT_TIME = "lastAssistantTime";
     private static final int REQUEST_ASSISTANT_ROLE = 18;
     private TextView status, info;
-    private Button toggle;
+    private Button toggle, handover;
     private LogPanel log;
-    private boolean launch, permission, resumed;
-    private long nextStart;
+    private boolean launch, delegate, permission, resumed;
     private final Runnable tick = this::refresh;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        if (state == null) recordAssistantInvocation(getIntent());
+        if (state == null) {
+            ResidentService.takeBack();
+            recordAssistantInvocation(getIntent());
+        }
         Panel panel = new Panel(this, "Даша");
+        handover = panel.button("", () -> {
+            if (ResidentService.delegated()) {
+                ResidentService.takeBack();
+            } else if (!VoiceLaunchService.available()) {
+                android.widget.Toast.makeText(this, R.string.voice_access, android.widget.Toast.LENGTH_LONG).show();
+            } else {
+                launch = delegate = true;
+                startMonitoring();
+            }
+            refresh();
+        });
         status = panel.text("");
         toggle = panel.button("", () -> {
             if (ResidentService.running()) {
@@ -36,11 +49,12 @@ public final class MainActivity extends Activity {
                 ResidentService.stop(this);
             } else {
                 launch = true;
-                startVoice();
+                startMonitoring();
             }
             refresh();
         });
-        panel.text("Пока идёт контроль, Даша не даёт телефону уснуть. В темноте при закрытом датчике приближения Даша гасит или затемняет экран. Кнопка питания завершает контроль.");
+        panel.text("Кнопка передаёт управление голосовому ChatGPT с включённым экраном. Чтобы снова управлять телефоном, нажмите «Вернуть управление» в уведомлении или откройте Дашу.");
+        panel.text("В ручном режиме вы сами управляете телефоном. Если одновременно темно и датчик приближения закрыт, Даша гасит или затемняет экран, поддерживает голосовой ChatGPT и выполняет команды. Достаньте телефон, чтобы вернуть управление. Голосовой разговор останется открытым. Пока работает контроль, Даша удерживает телефон от сна. Кнопка питания останавливает контроль.");
         panel.addView(new AccessibilityControl(this, null));
         panel.button("Системный помощник", this::showAssistantSettings);
         panel.button("Предложения инструментов", () -> startActivity(new Intent(this, ToolSuggestionsActivity.class)));
@@ -48,15 +62,18 @@ public final class MainActivity extends Activity {
         panel.text(getString(R.string.app_version, BuildConfig.VERSION_CODE));
         log = new LogPanel(this, panel);
         launch = state == null ? !MENU.equals(getIntent().getAction()) : state.getBoolean("launch");
+        delegate = state != null && state.getBoolean("delegate");
         permission = state != null && state.getBoolean("permission");
     }
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        ResidentService.takeBack();
+        delegate = false;
         recordAssistantInvocation(intent);
         launch = !MENU.equals(intent.getAction());
-        if (launch && resumed) startVoice();
+        if (launch && resumed) startMonitoring();
     }
 
     private void requestAssistantRole() {
@@ -146,9 +163,10 @@ public final class MainActivity extends Activity {
                 .show();
     }
 
-    private void startVoice() {
-        if (!launch || permission || !resumed || android.os.SystemClock.uptimeMillis() < nextStart) return;
+    private void startMonitoring() {
+        if (!launch || permission || !resumed) return;
         if (!VoiceLaunchService.unlocked(this)) {
+            launch = delegate = false;
             ErrorLog.write(this, getString(R.string.voice_locked));
             info.setText(R.string.voice_locked);
             return;
@@ -160,24 +178,12 @@ public final class MainActivity extends Activity {
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 17);
             return;
         }
-        VoiceLaunchService voice = VoiceLaunchService.connected();
-        if (voice != null) {
-            if (!ResidentService.running()) voice.reset();
-            voice.requestVoiceLaunch();
-        }
-        boolean monitoring = ResidentService.start(this);
-        if (!monitoring || voice == null) {
+        boolean monitoring = ResidentService.start(this, delegate);
+        launch = delegate = false;
+        if (!monitoring || !VoiceLaunchService.available()) {
             int warning = monitoring ? R.string.voice_access : R.string.voice_failed;
             ErrorLog.write(this, getString(warning));
             android.widget.Toast.makeText(this, warning, android.widget.Toast.LENGTH_LONG).show();
-        }
-        if (VoiceLaunchService.launchConversation(this)) {
-            launch = false;
-            finish();
-        } else {
-            ErrorLog.write(this, getString(R.string.voice_missing));
-            info.setText(R.string.voice_missing);
-            nextStart = android.os.SystemClock.uptimeMillis() + 5000;
         }
     }
 
@@ -185,12 +191,13 @@ public final class MainActivity extends Activity {
         super.onRequestPermissionsResult(code, names, grants);
         if (code == 17) {
             permission = false;
-            startVoice();
+            startMonitoring();
         }
     }
 
     @Override protected void onSaveInstanceState(Bundle state) {
         state.putBoolean("launch", launch);
+        state.putBoolean("delegate", delegate);
         state.putBoolean("permission", permission);
         super.onSaveInstanceState(state);
     }
@@ -208,10 +215,12 @@ public final class MainActivity extends Activity {
     private void refresh() {
         status.removeCallbacks(tick);
         if (!resumed) return;
+        handover.setText(ResidentService.delegated() ? "Вернуть управление"
+                : "Передать управление голосовому ChatGPT");
         status.setText(ResidentService.details());
         log.refresh();
-        toggle.setText(ResidentService.running() ? "Остановить контроль" : "Запустить голос ChatGPT");
-        if (launch) startVoice();
+        toggle.setText(ResidentService.running() ? "Остановить контроль" : "Включить датчики");
+        if (launch) startMonitoring();
         else info.setText(VoiceLaunchService.available() ? "" : getString(R.string.voice_access));
         status.postDelayed(tick, 750);
     }

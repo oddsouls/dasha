@@ -38,13 +38,8 @@ final class VoiceCommands {
         for (AccessibilityNodeInfo node : ui.nodes) {
             if (!node.isEditable() || !node.isEnabled()) continue;
             String value = WindowUi.contents(node);
-            String prefix = VoiceCommand.TOKEN_PREFIX;
-            int offset = value.indexOf(prefix);
-            if (offset < 0) continue;
-            int start = offset + prefix.length();
-            if (value.length() < start + 8) continue;
-            String candidate = value.substring(start, start + 8);
-            if (!candidate.matches("[0-9a-f]{8}") || !setup(candidate).equals(value)) continue;
+            String candidate = VoiceSignal.setupId(value);
+            if (candidate == null || !setup(candidate).equals(value)) continue;
             if (draft != null) return false;
             draft = value;
             token = candidate;
@@ -54,12 +49,13 @@ final class VoiceCommands {
         conversation = ui.id;
         retryAt = SystemClock.elapsedRealtime() + 30_000;
         ChargeBridge.sendInVoice(service, ui.id, draft, delivered -> {
-            if (delivered) ready(recognizedId);
+            if (delivered) ready(recognizedId, true);
         }, true);
         return true;
     }
 
-    private void ready(String token) {
+    private void ready(String token, boolean instructions) {
+        if (instructions) ResidentService.instructionsSubmitted();
         id = token;
         result = null;
         initialized = true;
@@ -76,27 +72,30 @@ final class VoiceCommands {
         if (busy) return "Голос включён · жду завершения ответа или освобождения поля";
         if (now < retryAt) return status();
         if (conversation >= 0 && conversation != ui.id) {
-            if (result != null) return "Результат ждёт исходное окно ChatGPT";
+            if (result != null) {
+                ResidentService.toolError("Окно ChatGPT изменилось. Результат не отправлен в другой чат. Действие не повторяю.");
+                result = null;
+            }
+            rememberedPackage = null;
+            refreshInstructions = true;
             id = null;
         }
         conversation = ui.id;
         if (result != null || id == null || refreshInstructions) {
             String nextId = UUID.randomUUID().toString().substring(0, 8);
             String currentResult = result;
+            boolean fullList = result == null || refreshInstructions;
             retryAt = now + 30_000;
             String message;
             if (result == null) {
                 message = setup(nextId);
             } else {
-                message = result + "\n" + VoiceCommand.TOKEN_PREFIX + nextId + ". "
-                        + "Use a plain action line ending in this suffix. " + VoiceCommand.SPEECH_RULE;
-                if (refreshInstructions) message += "\n\n" + VoiceCommand.instructions(nextId)
-                        + " On reconnection first say in Russian: " + VoiceCommand.GREETING
-                        + " Then summarize the pending outcome.";
+                message = result + "\n\n" + (refreshInstructions ? VoiceCommand.instructions(nextId)
+                        : VoiceCommand.signals(nextId)) + " " + VoiceCommand.SPEECH_RULE;
             }
             ChargeBridge.voiceReply(service, ui.id, message, delivered -> {
                 if (delivered) {
-                    ready(nextId);
+                    ready(nextId, fullList);
                 } else if (currentResult != null) {
                     result = currentResult;
                 }
@@ -105,11 +104,14 @@ final class VoiceCommands {
         }
         ResidentService.commandsScanned();
         VoiceCommand command = null;
+        VoiceSignal signal = new VoiceSignal(id);
         boolean incomplete = false;
         for (AccessibilityNodeInfo node : ui.nodes) {
             if (node.isEditable()) continue;
-            VoiceCommand found = VoiceCommand.read(node.getText(), id);
-            if (found == null) found = VoiceCommand.read(node.getContentDescription(), id);
+            VoiceCommand found = signal.read(node.getText());
+            CharSequence desc = node.getContentDescription();
+            if (found == null && desc != null && !desc.toString().contentEquals(node.getText() == null ? "" : node.getText()))
+                found = signal.read(desc);
             if (found == null) {
                 incomplete |= VoiceCommand.unreadableRequest(node.getText(), id)
                         || VoiceCommand.unreadableRequest(node.getContentDescription(), id);
@@ -133,6 +135,7 @@ final class VoiceCommands {
                 ResidentService.toolError("");
                 execute(command, ui.id);
             } catch (RuntimeException unavailable) {
+                service.endExternal();
                 complete(command, "Android прервал выполнение " + command.method + " ("
                         + unavailable.getClass().getSimpleName() + "). Проверьте доступ Даши к интерфейсу.", false);
             }
@@ -163,11 +166,7 @@ final class VoiceCommands {
                 ResidentService.requestPower((report, success) -> complete(command, report, success));
                 break;
             case TIME:
-                java.time.ZonedDateTime now = java.time.ZonedDateTime.now();
-                java.time.format.DateTimeFormatter clock = java.time.format.DateTimeFormatter.ofPattern(
-                        "HH:mm", java.util.Locale.ROOT);
-                complete(command, "Местное время на телефоне " + clock.format(now) + ". Часовой пояс "
-                        + now.getZone().getId() + " (UTC" + now.getOffset().getId().replace("Z", "+00:00") + ").", true);
+                complete(command, command.localTime(java.time.ZonedDateTime.now()), true);
                 break;
             case APPS:
                 complete(command, VoiceApps.list(service), true);
@@ -179,6 +178,7 @@ final class VoiceCommands {
                 break;
             case SAVED:
                 running = true;
+                service.beginExternal();
                 CompanionFlow.startSaved(service, command.text, (report, success) -> {
                     service.returnToChat(CompanionFlow.TELEGRAM);
                     complete(command, report, success);
@@ -200,6 +200,7 @@ final class VoiceCommands {
                     complete(command, "Выбор приложения. Не найдено единственное совпадение. Запросите android.list_apps и уточните пакет.", false);
                     break;
                 }
+                service.beginExternal();
                 VoiceAppAction.start(service, mode, pkg, command.text, window, (report, success) -> {
                     if (mode == VoiceAppAction.Mode.OPEN && success) rememberedPackage = pkg;
                     service.returnToChat(pkg);
