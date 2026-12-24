@@ -3,6 +3,7 @@ package com.oddsouls.dasha;
 import android.os.BatteryManager;
 import android.os.SystemClock;
 import android.view.accessibility.AccessibilityNodeInfo;
+import java.util.Set;
 import java.util.UUID;
 
 /** Reads one tool request from the visible voice conversation and returns its result there. */
@@ -10,6 +11,23 @@ final class VoiceCommands {
     private final VoiceLaunchService service;
     private String id;
     private String result;
+    private Runnable markTelegramAfterDelivery;
+    private PostedTelegramReply postedTelegramReply;
+
+    private static final class PostedTelegramReply {
+        final String result;
+        final Set<Integer> previousNodes;
+        final int window;
+        final Runnable mark;
+        final long expires = SystemClock.elapsedRealtime() + 20000;
+
+        PostedTelegramReply(String result, Set<Integer> previousNodes, int window, Runnable mark) {
+            this.result = result;
+            this.previousNodes = previousNodes;
+            this.window = window;
+            this.mark = mark;
+        }
+    }
     private long previousQuestion;
     private boolean receiptSeen;
     private String lastSkip = "";
@@ -88,7 +106,11 @@ final class VoiceCommands {
     }
 
     private static VoiceText.Scan scanCommands(WindowUi ui) {
-        VoiceText.Scan scan = new VoiceText.Scan();
+        return scanCommands(ui, null);
+    }
+
+    private static VoiceText.Scan scanCommands(WindowUi ui, String expectedReply) {
+        VoiceText.Scan scan = new VoiceText.Scan(expectedReply);
         android.graphics.Rect bounds = new android.graphics.Rect();
         android.graphics.Rect screen = ui.screen;
         int width = screen.right - screen.left;
@@ -121,6 +143,22 @@ final class VoiceCommands {
         return scan;
     }
 
+    void checkPostedReply(WindowUi ui, long now) {
+        PostedTelegramReply pending = postedTelegramReply;
+        if (pending == null) return;
+        if (ui.id != pending.window || now >= pending.expires) {
+            postedTelegramReply = null;
+            ErrorLog.write(service, "Telegram. Окно сообщения сменилось или время ожидания истекло.");
+            return;
+        }
+        if (ui.blocked || !ui.belongs(service.getRootInActiveWindow())) return;
+        Set<Integer> nodes = scanCommands(ui, pending.result).replyNodes();
+        if (nodes.stream().anyMatch(node -> !pending.previousNodes.contains(node))) {
+            postedTelegramReply = null;
+            pending.mark.run();
+        }
+    }
+
     String poll(WindowUi ui, boolean busy) {
         updatePreferences();
         long now = SystemClock.elapsedRealtime();
@@ -134,6 +172,7 @@ final class VoiceCommands {
             if (result != null) {
                 ResidentService.toolError("Окно ChatGPT изменилось. Результат не отправлен в другой чат. Действие не повторяю.");
                 result = null;
+                markTelegramAfterDelivery = null;
             }
             rememberedPackage = null;
             refreshInstructions = true;
@@ -144,6 +183,8 @@ final class VoiceCommands {
             String nextId = UUID.randomUUID().toString().substring(0, 8);
             String currentResult = result;
             boolean fullList = result == null || refreshInstructions;
+            Runnable mark = currentResult == null ? null : markTelegramAfterDelivery;
+            Set<Integer> previousNodes = mark == null ? null : scanCommands(ui, currentResult).replyNodes();
             retryAt = now + 30_000;
             String message;
             if (result == null) {
@@ -156,6 +197,11 @@ final class VoiceCommands {
             ChargeBridge.voiceReply(service, ui.id, message, delivered -> {
                 if (delivered) {
                     ready(nextId, fullList);
+                    if (mark != null) {
+                        markTelegramAfterDelivery = null;
+                        postedTelegramReply = new PostedTelegramReply(currentResult, previousNodes, ui.id, mark);
+                        ResidentService.checkNow();
+                    }
                 } else if (currentResult != null) {
                     result = currentResult;
                 }
@@ -265,7 +311,8 @@ final class VoiceCommands {
                 break;
             case TELEGRAM_UNREAD:
                 running = true;
-                TelegramInbox.start(service, (report, success) -> complete(command, report, success));
+                TelegramInbox.start(service, (report, success) -> complete(command, report, success),
+                        mark -> markTelegramAfterDelivery = mark);
                 break;
             case CHAT_READ:
             case TELEGRAM_REPLY:

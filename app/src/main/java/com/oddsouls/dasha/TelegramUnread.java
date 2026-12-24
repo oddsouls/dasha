@@ -60,6 +60,11 @@ final class TelegramUnread {
     }
 
     static String report(List<TelegramUnread> notifications, List<TelegramUnread> previews, boolean listRead) {
+        return report(notifications, previews, listRead, null);
+    }
+
+    static String report(List<TelegramUnread> notifications, List<TelegramUnread> previews, boolean listRead,
+                         Set<TelegramUnread> reported) {
         if (notifications.isEmpty() && previews.isEmpty())
             return listRead ? "В просмотренной части списка Telegram нет новых сообщений."
                     : "В уведомлениях Android нет новых сообщений Telegram.";
@@ -81,6 +86,8 @@ final class TelegramUnread {
                 report.append("\nВ списке есть ещё сообщения.");
                 break;
             }
+            if (reported != null && !entry.text.isEmpty() && entry.text.length() <= 1100
+                    && entry.chat.length() <= 150 && entry.sender.length() <= 120) reported.add(entry);
             report.append("\nЧат «").append(safe(entry.chat, 150)).append("».");
             if (!entry.sender.isEmpty())
                 report.append(" Отправитель «").append(safe(entry.sender, 120)).append("».");
@@ -89,6 +96,16 @@ final class TelegramUnread {
             else report.append(" Текст скрыт в превью.");
         }
         return report.toString();
+    }
+
+    static boolean sameMessages(List<TelegramUnread> before, List<TelegramUnread> after) {
+        if (before.size() != after.size()) return false;
+        for (int i = 0; i < before.size(); i++) {
+            TelegramUnread a = before.get(i), b = after.get(i);
+            if (a.time != b.time || a.count != b.count || !a.chat.equals(b.chat)
+                    || !a.sender.equals(b.sender) || !a.text.equals(b.text)) return false;
+        }
+        return true;
     }
 
     private static String safe(String value, int limit) {

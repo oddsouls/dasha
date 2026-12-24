@@ -185,6 +185,16 @@ public class VoiceCommandTest {
         assertNull(spoken("Пришли файл ключ.apk"));
     }
 
+    @Test public void recognisesOnlyTheCompletePostedReadResult() {
+        String result = "Результат Даши. Новые сообщения Telegram.\nЧат «Тест». «Маяк»";
+        VoiceText.Scan scan = new VoiceText.Scan(result);
+        scan.observe("Результат Даши. Новые сообщения Telegram.", 35, 40, 1);
+        scan.observe(result, 10, 140, 2);
+        scan.observe(result + "ва", 35, 240, 3);
+        scan.observe(result.replace('\n', ' ') + "\n\n" + VoiceCommand.SPEECH_RULE, 35, 340, 4);
+        assertEquals(java.util.Collections.singleton(4), scan.replyNodes());
+    }
+
     @Test public void requestToCheckTelegramReadsUnreadWithoutSending() {
         for (String phrase : new String[] {"Проверь Телеграм", "Даша, какие новые сообщения в телеге?",
                 "Есть ли непрочитанные сообщения в Телеграме?", "Что нового в Telegram?",

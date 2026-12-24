@@ -43,4 +43,29 @@ public class TelegramUnreadTest {
         assertTrue(report.contains("Отправитель «Саша»"));
         assertTrue(report.contains("Новых сообщений — 3"));
     }
+
+    @Test public void onlyWholeMessagesInTheResultAreEligibleToBeMarkedRead() {
+        TelegramUnread first = new TelegramUnread("Тест", "Вера", "Привет", 40, 1);
+        TelegramUnread hidden = new TelegramUnread("Тест", "Вера", "", 39, 1);
+        TelegramUnread longMessage = new TelegramUnread("Тест", "Вера", String.join("", Collections.nCopies(1101, "а")), 38, 1);
+        TelegramUnread omitted = new TelegramUnread("Тест", "Вера", "Покажется позднее", 1, 1);
+        java.util.List<TelegramUnread> input = new java.util.ArrayList<>(Arrays.asList(first, hidden, longMessage, omitted));
+        for (int i = 0; i < 10; i++) input.add(new TelegramUnread("Тест", "Вера", "Сообщение " + i, 20 + i, 1));
+        java.util.Set<TelegramUnread> reported = new java.util.HashSet<>();
+        String result = TelegramUnread.report(input, Collections.emptyList(), false, reported);
+        assertTrue(reported.contains(first));
+        assertFalse(reported.contains(hidden));
+        assertFalse(reported.contains(longMessage));
+        assertFalse(reported.contains(omitted));
+        assertTrue(result.contains("В списке есть ещё сообщения."));
+    }
+
+    @Test public void latestNotificationMustStillCarryTheSameMessages() {
+        TelegramUnread first = new TelegramUnread("Тест", "Вера", "Привет", 40, 1);
+        TelegramUnread clone = new TelegramUnread("Тест", "Вера", "Привет", 40, 1);
+        TelegramUnread changed = new TelegramUnread("Тест", "Вера", "Следующее", 41, 1);
+        assertTrue(TelegramUnread.sameMessages(Collections.singletonList(first), Collections.singletonList(clone)));
+        assertFalse(TelegramUnread.sameMessages(Collections.singletonList(first), Collections.singletonList(changed)));
+        assertFalse(TelegramUnread.sameMessages(Collections.singletonList(first), Arrays.asList(clone, changed)));
+    }
 }

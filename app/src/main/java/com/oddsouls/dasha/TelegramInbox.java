@@ -10,6 +10,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 
 /** Reads the visible dialog list without entering a conversation or clearing notifications. */
 final class TelegramInbox implements Runnable {
@@ -34,24 +35,28 @@ final class TelegramInbox implements Runnable {
         this.notificationAccess = notificationAccess;
     }
 
-    static void start(VoiceLaunchService service, BiConsumer<String, Boolean> result) {
-        List<TelegramUnread> messages = TelegramNotifications.snapshot();
-        if (messages != null && !messages.isEmpty()) {
-            result.accept(TelegramUnread.report(messages, Collections.emptyList(), false), true);
+    static void start(VoiceLaunchService service, BiConsumer<String, Boolean> result,
+                      Consumer<Runnable> afterDelivery) {
+        TelegramNotifications.Snapshot snapshot = TelegramNotifications.snapshot();
+        if (snapshot != null && !snapshot.messages.isEmpty()) {
+            Set<TelegramUnread> reported = new HashSet<>();
+            String report = snapshot.report(reported);
+            afterDelivery.accept(snapshot.afterDelivery(service, reported));
+            result.accept(report, true);
             return;
         }
         if (!ResidentService.automatic()) {
-            result.accept(messages == null
+            result.accept(snapshot == null
                             ? "Дайте Даше доступ к уведомлениям в настройках или передайте ей управление для чтения списка Telegram."
                             : "В уведомлениях Android нет новых сообщений Telegram. Для просмотра списка чатов передайте управление Даше.",
-                    messages != null);
+                    snapshot != null);
             return;
         }
         if (!VoiceLaunchService.open(service, CompanionFlow.TELEGRAM)) {
             result.accept("Приложение Telegram не открылось. Проверьте, что оно установлено.", false);
             return;
         }
-        current = new TelegramInbox(service, result, messages != null);
+        current = new TelegramInbox(service, result, snapshot != null);
         service.beginExternal(8000);
         changed();
     }
@@ -120,6 +125,8 @@ final class TelegramInbox implements Runnable {
 
     private void finishScan(boolean allVisible) {
         if (!previews.isEmpty() || allVisible && readable && !unreadBadge) {
+            if (!previews.isEmpty()) ErrorLog.write(service,
+                    "Telegram. Для сообщений из превью списка нет действия из уведомления.");
             finish(TelegramUnread.report(Collections.emptyList(), previews, true), true);
             return;
         }

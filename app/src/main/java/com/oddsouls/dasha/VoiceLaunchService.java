@@ -270,6 +270,7 @@ public final class VoiceLaunchService extends AccessibilityService {
             return automatic ? resumeChat(now) : "Ручной режим · жду голосовой ChatGPT на экране";
         checks++;
         WindowUi ui = new WindowUi(root);
+        commands.checkPostedReply(ui, now);
         boolean composer = false;
         for (AccessibilityNodeInfo node : ui.nodes) {
             if (ChargeExchange.chatHint(node.getContentDescription())

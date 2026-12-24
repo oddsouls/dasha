@@ -1,6 +1,8 @@
 package com.oddsouls.dasha;
 
+import java.util.HashSet;
 import java.util.Locale;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -220,6 +222,21 @@ final class VoiceText {
     }
 
     static final class Scan {
+        private final String expectedReply;
+        private final Set<Integer> replyNodes = new HashSet<>();
+
+        Scan() { this(null); }
+
+        Scan(String expectedReply) {
+            this.expectedReply = expectedReply == null ? null : normalizeReply(expectedReply);
+        }
+
+        private static String normalizeReply(String text) {
+            return text.trim().replaceAll("[\\s\\u00a0\\u202f]+", " ");
+        }
+
+        Set<Integer> replyNodes() { return replyNodes; }
+
         private int bottom = Integer.MIN_VALUE;
         private String phrase;
         private long identity;
@@ -236,6 +253,10 @@ final class VoiceText {
         void observe(String text, int leftPercent, int y, int nodeId) {
             if (text == null || text.isEmpty()) return;
             if (leftPercent < 18) return;
+            if (expectedReply != null && !expectedReply.isEmpty()) {
+                String candidate = normalizeReply(text);
+                if (candidate.equals(expectedReply) || candidate.startsWith(expectedReply + " ")) replyNodes.add(nodeId);
+            }
             if (text.startsWith("Dasha phone bridge.") || text.startsWith("Phone commands.") || text.startsWith("Результат Даши.")
                     || text.startsWith("Ошибка Даши.") || text.startsWith(VoiceCommand.SPEECH_RULE))
                 receiptY = Math.max(receiptY, y);
