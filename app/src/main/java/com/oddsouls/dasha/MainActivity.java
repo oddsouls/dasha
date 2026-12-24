@@ -19,6 +19,7 @@ public final class MainActivity extends Activity {
     private static final String LAST_ASSISTANT_TIME = "lastAssistantTime";
     private static final int REQUEST_ASSISTANT_ROLE = 18;
     private TextView status, info;
+    private android.widget.EditText personality;
     private static final String MODE_CHOSEN = "modeChosen";
     private static boolean choosing;
     static boolean choosing() { return choosing; }
@@ -37,6 +38,7 @@ public final class MainActivity extends Activity {
         cards = new ControlCards(this, panel, this::chooseDasha, this::chooseUser);
         info = panel.text("");
         panel.addView(new AccessibilityControl(this, null));
+        addPersonality(panel, state);
         addCommandWord(panel);
         status = panel.text("");
         toggle = panel.button("", () -> {
@@ -91,6 +93,32 @@ public final class MainActivity extends Activity {
         ResidentService.takeBack();
         launch = !ResidentService.running();
         refresh();
+    }
+
+    private void addPersonality(Panel panel, Bundle state) {
+        panel.text("Характер Даши").setTextSize(18);
+        panel.text("При каждом подключении Даша передаёт этот промпт в ChatGPT перед списком команд. Чтобы убрать его, очистите поле и сохраните.");
+        personality = new android.widget.EditText(this);
+        personality.setContentDescription("Характер Даши");
+        personality.setHint("Имя, приветствие и стиль общения");
+        personality.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        personality.setGravity(android.view.Gravity.TOP | android.view.Gravity.START);
+        personality.setMinLines(3);
+        personality.setTextSize(16);
+        personality.setText(state != null && state.containsKey("personalityDraft")
+                ? state.getString("personalityDraft") : ResidentService.personality(this));
+        panel.addView(personality);
+        panel.button("Сохранить характер", () -> {
+            String prompt = personality.getText().toString();
+            ResidentService.savePersonality(this, prompt);
+            personality.clearFocus();
+            getSystemService(android.view.inputmethod.InputMethodManager.class)
+                    .hideSoftInputFromWindow(personality.getWindowToken(), 0);
+            android.widget.Toast.makeText(this, prompt.trim().isEmpty()
+                    ? "Промпт отключён" : "Характер Даши сохранён", android.widget.Toast.LENGTH_SHORT).show();
+        });
     }
 
     private void addCommandWord(Panel panel) {
@@ -247,6 +275,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onSaveInstanceState(Bundle state) {
+        state.putString("personalityDraft", personality.getText().toString());
         state.putBoolean("launch", launch);
         state.putBoolean("delegate", delegate);
         state.putBoolean("permission", permission);

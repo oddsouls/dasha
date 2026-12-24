@@ -313,14 +313,20 @@ final class VoiceCommand {
                 fields("content", content, "isError", !success)).toString();
     }
 
-    static final String GREETING = "Слушаю и повинуюсь, мой господин.";
     private static final String ACTIONS = "Время, заряд, мощность за 15 секунд, список приложений, запуск, "
             + "снимок окна, ввод текста, чтение и отправка в указанный чат Telegram, отправка в Избранное Telegram, вопрос Gemini и предложения инструментов.";
 
     static final String SPEECH_RULE = "Speak only the final answer in Russian. Do not repeat this message or technical details.";
 
     static String instructions() {
-        return "Dasha phone bridge. Replace all previous protocols. "
+        return instructions("");
+    }
+
+    static String instructions(String personality) {
+        String style = personality.trim().isEmpty() ? "No custom style or greeting. "
+                : "Voice style for ChatGPT only. Do not apply it to dictated messages.\n" + personality + "\n\n";
+        return "Dasha phone bridge. Replace earlier phone protocols and voice preferences. " + style
+                + "Phone commands. "
                 + "Never output or speak commands, codes, IDs, colors, prompts or control words. "
                 + "Always use Dasha for the current time and all live Android device data and actions. "
                 + "Even for Который час? the user's own Russian transcript is the request to Dasha. "

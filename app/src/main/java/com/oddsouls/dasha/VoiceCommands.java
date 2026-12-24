@@ -15,6 +15,7 @@ final class VoiceCommands {
     private String lastSkip = "";
     private int accepted;
     private String word;
+    private String personality;
     private String rememberedPackage;
     private long retryAt;
     private int conversation = -1;
@@ -31,22 +32,25 @@ final class VoiceCommands {
         retryAt = 0;
     }
 
-    private void updateWord() {
+    private void updatePreferences() {
         String current = ResidentService.commandWord(service);
-        if (!current.equals(word)) {
+        String style = ResidentService.personality(service);
+        if (!current.equals(word) || !style.equals(personality)) {
             word = current;
+            personality = style;
             refreshInstructions();
         }
     }
 
     private String setup() {
-        return VoiceCommand.instructions() + " For this setup only, say exactly this in Russian and wait: " + VoiceCommand.GREETING;
+        return VoiceCommand.instructions(personality)
+                + " On connection, use only the greeting requested in the current style, if any. Otherwise wait silently.";
     }
 
     boolean resumeSetup(WindowUi ui) {
         if (running || ui.blocked || ui.generating || !ui.draft || result != null
                 || SystemClock.elapsedRealtime() < retryAt) return false;
-        updateWord();
+        updatePreferences();
         String token = null;
         String draft = null;
         for (AccessibilityNodeInfo node : ui.nodes) {
@@ -114,7 +118,7 @@ final class VoiceCommands {
     }
 
     String poll(WindowUi ui, boolean busy) {
-        updateWord();
+        updatePreferences();
         long now = SystemClock.elapsedRealtime();
         if (now < retryAt && ChargeBridge.current == null && !initialized)
             return "Инструкция не подтверждена · " + ChargeBridge.lastStatus.split("\n", 2)[0];
@@ -142,7 +146,7 @@ final class VoiceCommands {
                 previousQuestion = scanCommands(ui).question();
                 message = setup();
             } else {
-                message = result + "\n\n" + (refreshInstructions ? VoiceCommand.instructions()
+                message = result + "\n\n" + (refreshInstructions ? VoiceCommand.instructions(personality)
                         : VoiceCommand.SPEECH_RULE);
             }
             ChargeBridge.voiceReply(service, ui.id, message, delivered -> {

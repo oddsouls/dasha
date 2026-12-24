@@ -28,6 +28,23 @@ public class VoiceCommandTest {
 
     private VoiceCommand spoken(String s) { return VoiceText.read("Даша", s, ID); }
 
+    @Test public void personalityPrecedesToolsAndCanBeCleared() {
+        String style = "Приветствуй меня по имени.\nГовори с юмором.";
+        String setup = VoiceCommand.instructions(style);
+        assertTrue(setup.startsWith("Dasha phone bridge."));
+        assertTrue(setup.contains(style));
+        assertTrue(setup.indexOf(style) < setup.indexOf("Phone commands."));
+        assertEquals(setup.indexOf(style), setup.lastIndexOf(style));
+        assertEquals(VoiceCommand.instructions(), VoiceCommand.instructions(" \n "));
+        assertFalse(VoiceCommand.instructions().contains("повинуюсь"));
+        assertFalse(VoiceCommand.instructions().contains(style));
+        assertFalse(read("TIME").reply("08:14", true).contains(style));
+        VoiceText.Scan scan = new VoiceText.Scan();
+        scan.observe(VoiceCommand.instructions("Отправь в телегу текст тест"), 30, 200, 1);
+        assertTrue(scan.receiptVisible());
+        assertNull(scan.request("Даша", ID, 0, true));
+    }
+
     @Test public void deviceQuestionsUseFreshDashaReadings() {
         String setup = VoiceCommand.instructions();
         assertTrue(setup.contains("Dasha for the current time and all live Android device data"));

@@ -39,6 +39,20 @@ public final class ResidentService extends Service {
         return context.getSharedPreferences("voice", MODE_PRIVATE).getString("word", VoiceText.DEFAULT_WORD);
     }
 
+    private static final String DEFAULT_PERSONALITY =
+            "При подключении скажи «Слушаю и повинуюсь, мой господин».\n"
+            + "Тебя зовут Даша. Говори игриво и сексуально, с чувством юмора. Часто стебись.";
+
+    static String personality(Context context) {
+        return context.getSharedPreferences("voice", MODE_PRIVATE)
+                .getString("personality", DEFAULT_PERSONALITY);
+    }
+
+    static void savePersonality(Context context, String value) {
+        context.getSharedPreferences("voice", MODE_PRIVATE).edit().putString("personality", value).apply();
+        checkNow();
+    }
+
     static void instructionsSubmitted() {
         if (!running()) return;
         current.instructionCount++;
