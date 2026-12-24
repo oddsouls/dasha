@@ -33,7 +33,7 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         if (state == null) recordAssistantInvocation(getIntent());
-        Panel panel = new Panel(this, "Управление телефоном");
+        Panel panel = new Panel(this, "Управление телефоном", getString(R.string.app_version, BuildConfig.VERSION_CODE));
         cards = new ControlCards(this, panel, this::chooseDasha, this::chooseUser);
         info = panel.text("");
         panel.addView(new AccessibilityControl(this, null));
@@ -54,7 +54,6 @@ public final class MainActivity extends Activity {
         panel.text("В ручном режиме Даша читает команды, пока на экране открыт голосовой ChatGPT. Если выйти из чата, Даша не будет запускать его сама. Если одновременно темно и датчик приближения закрыт, Даша гасит или затемняет экран, поддерживает голосовой ChatGPT и выполняет команды. Достаньте телефон, чтобы вернуть управление. Голосовой разговор останется открытым. Пока работает контроль, Даша удерживает телефон от сна. Кнопка питания останавливает контроль.");
         panel.button("Системный помощник", this::showAssistantSettings);
         panel.button("Предложения инструментов", () -> startActivity(new Intent(this, ToolSuggestionsActivity.class)));
-        panel.text(getString(R.string.app_version, BuildConfig.VERSION_CODE));
         log = new LogPanel(this, panel);
         launch = state == null ? !MENU.equals(getIntent().getAction()) : state.getBoolean("launch");
         delegate = state == null ? firstLaunch(launch) : state.getBoolean("delegate");

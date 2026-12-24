@@ -50,4 +50,11 @@ public class VoicePolicyTest {
         assertEquals(VoicePolicy.Step.WAIT, policy.decide(10999,true,false,false,false,false,true));
         assertEquals(VoicePolicy.Step.LINK, policy.decide(11000,true,false,false,false,false,true));
     }
+
+    @Test public void fileChipBlocksAutomaticChatMessages() {
+        assertTrue(VoicePolicy.attachment("Remove 000-Dasha-Test-6703"));
+        assertTrue(VoicePolicy.attachment("Remove"));
+        assertTrue(VoicePolicy.attachment("Удалить файл"));
+        assertFalse(VoicePolicy.attachment("Attachment"));
+    }
 }

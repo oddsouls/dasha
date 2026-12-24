@@ -15,6 +15,10 @@ final class ShotPicker {
     private int managerWindow = -1;
     private String previousRows;
     private int unchanged;
+    private String tapBounds;
+    private long stillSince;
+    private long tapTime;
+    private int menuAttempts;
 
     ShotPicker(VoiceLaunchService service, int origin, String filename) {
         this.service = service;
@@ -41,11 +45,22 @@ final class ShotPicker {
         android.graphics.Rect area = new android.graphics.Rect();
         label.getBoundsInScreen(area);
         if (area.isEmpty()) return false;
+        long now = SystemClock.elapsedRealtime();
+        String key = names[0] + "/" + area.flattenToString();
+        if (!key.equals(tapBounds)) {
+            tapBounds = key;
+            stillSince = now;
+            return false;
+        }
+        // Compose reports bounds while the sheet is still sliding into position.
+        if (now - stillSince < 95 || now - tapTime < 350) return false;
         android.graphics.Path point = new android.graphics.Path();
         point.moveTo(area.centerX(), area.centerY());
         android.accessibilityservice.GestureDescription tap = new android.accessibilityservice.GestureDescription.Builder()
                 .addStroke(new android.accessibilityservice.GestureDescription.StrokeDescription(point, 0, 60)).build();
         if (!service.dispatchGesture(tap, null, null)) return press(ui, names);
+        tapTime = now;
+        menuAttempts++;
         step++;
         return true;
     }
@@ -100,6 +115,14 @@ final class ShotPicker {
 
     String advance(WindowUi ui) {
         if (ui.blocked) return ui.blockReason;
+        // Retry only navigation, never file selection or Send.
+        if (step == 3 && VoiceLaunchService.CHAT.equals(ui.pkg) && managerWindow < 0
+                && ui.hasLabel(s -> "Upload files".equals(s) || "Загрузить файлы".equals(s))
+                && SystemClock.elapsedRealtime() - tapTime >= 480 && menuAttempts < 7) step = 2;
+        if (step == 2 && VoiceLaunchService.CHAT.equals(ui.pkg)
+                && ui.hasLabel(s -> "Camera".equals(s) || "Камера".equals(s))
+                && ui.hasLabel(s -> "Files".equals(s) || "Файлы".equals(s))
+                && SystemClock.elapsedRealtime() - tapTime >= 480 && menuAttempts < 7) step = 1;
         if (step >= 3 && step <= 6) {
             if (!MANAGER.equals(ui.pkg)) return "Не открылся системный выбор файлов Vivo.";
             if (step < 6) managerWindow = ui.id;
@@ -120,6 +143,12 @@ final class ShotPicker {
                 return "Не найден раздел памяти телефона.";
             }
             if (step == 4) {
+                if (SystemClock.elapsedRealtime() - tapTime >= 480 && menuAttempts < 10
+                        && ui.nodes.stream().noneMatch(n -> WindowUi.text(n.getViewIdResourceName()).endsWith("/fileName"))
+                        && ui.hasLabel(s -> "Phone storage".equals(s) || "Память телефона".equals(s))) {
+                    step = 3;
+                    return "Не открылся раздел памяти телефона.";
+                }
                 if (ui.hasLabel(filename::equals)) step++;
                 else file(ui, "Download");
                 return "Не найден каталог Download.";

@@ -12,7 +12,7 @@ package android.graphics;
 public class Rect {
  public int left,top,right,bottom;
  public boolean isEmpty(){return right<=left||bottom<=top;}
- public int height(){return bottom-top;} public int centerX(){return (left+right)/2;}
+ public int width(){return right-left;} public boolean contains(int x,int y){return x>=left&&x<=right&&y>=top&&y<=bottom;} public int height(){return bottom-top;} public int centerX(){return (left+right)/2;}
  public int centerY(){return (top+bottom)/2;}
 }
 EOF
@@ -47,7 +47,7 @@ public class AccessibilityNodeInfo {
  public AccessibilityNodeInfo(){this(null,false,0,0,1216,2640);}
  public boolean isEnabled(){return true;}
  public boolean isVisibleToUser(){return true;}
- public boolean isFocused(){return false;}
+ public boolean isFocused(){return editable;}
  public boolean isPassword(){return password;}
  public boolean isEditable(){return editable;}
  public boolean isShowingHintText(){return false;}
@@ -59,7 +59,7 @@ public class AccessibilityNodeInfo {
  public static String pkg="com.openai.chatgpt";
  public String resource;
  public String getViewIdResourceName(){return resource;}
- public String getClassName(){return "android.widget.TextView";}
+ public String getClassName(){return desc==null && text!=null && text.startsWith("Тест")?"android.view.ViewGroup":"android.widget.TextView";}
  public String getPackageName(){return pkg;}
  public AccessibilityNodeInfo getParent(){return parent;}
  public int getWindowId(){return 3705;}
@@ -75,15 +75,13 @@ echo 'package android.content; public class Context {}' > android/content/Contex
 echo 'package android.os; public class BatteryManager{public static final int BATTERY_PROPERTY_CAPACITY=1;public int getIntProperty(int x){return 58;}}' > android/os/BatteryManager.java
 echo 'package android.os; public class Looper{public static Looper getMainLooper(){return null;}}' > android/os/Looper.java
 echo 'package android.os; public class Handler{public static Runnable task;public Handler(Looper l){} public void removeCallbacks(Object o){task=null;} public void postDelayed(Runnable r,long n){if(n<300000)task=r;}}' > android/os/Handler.java
+mkdir -p android/accessibilityservice
+echo 'package android.graphics;public class Path{public void moveTo(float x,float y){}}' >android/graphics/Path.java
+echo 'package android.accessibilityservice;public class GestureDescription{public static class Builder{public Builder addStroke(StrokeDescription s){return this;}public GestureDescription build(){return new GestureDescription();}} public static class StrokeDescription{public StrokeDescription(Object p,int a,int b){}}}' >android/accessibilityservice/GestureDescription.java
 cat > Sim.java <<'EOF'
 package com.oddsouls.dasha;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.os.SystemClock;
-class TelegramSearch {
- String failure;
- TelegramSearch(String name){}
- boolean ready(VoiceLaunchService svc,WindowUi ui,CompanionPage page){return false;}
-}
 class ReplyClipboardActivity {
  static void read(VoiceLaunchService svc,long time,boolean telegram,String expected,java.util.function.Consumer<String> done){
   done.accept(expected);
@@ -92,7 +90,7 @@ class ReplyClipboardActivity {
 class CompanionActivity { static void preview(Object c,Order o){} static void show(Object c){} }
 class VoiceLaunchService extends android.content.Context {
  static final String CHAT = "com.openai.chatgpt";
- static VoiceLaunchService instance;
+ static VoiceLaunchService instance; int taps; public boolean dispatchGesture(Object g,Object cb,Object h){taps++;return true;}
  static VoiceLaunchService connected(){return instance;}
  static boolean open(Object c,String s){return true;}
  static boolean unlocked(Object c){return true;}
@@ -271,9 +269,40 @@ class Sim {
    testVoiceDraft(svc,telegram,false);
    testVoiceDraft(svc,telegram,true);
   }
+  for(boolean duplicate:new boolean[]{false,true}){
+    AccessibilityNodeInfo.pkg=CompanionFlow.TELEGRAM;
+    root=svc.root=new AccessibilityNodeInfo();
+    var queryField=root.add(new AccessibilityNodeInfo("Search Chats",true,45,190,1180,337));
+    var nav=new TelegramSearch("Тест");
+    var order=new Order(true,"Тест","Проба");
+    svc.taps=0;
+    for(int i=0;i<2;i++){
+      var ui=new WindowUi(root);
+      assert !nav.ready(svc,ui,new CompanionPage(ui,order,false));
+    }
+    assert queryField.text.equals("Тест");
+    root.add(new AccessibilityNodeInfo(null,false,0,511,1216,721)).text="Тест";
+    if(duplicate)root.add(new AccessibilityNodeInfo(null,false,0,725,1216,910)).text="Тест";
+    root.add(new AccessibilityNodeInfo(null,false,0,920,1216,1000)).text="Global search";
+    root.add(new AccessibilityNodeInfo(null,false,0,1000,1216,1230)).text="Тест, @other";
+    for(int i=0;i<3;i++){
+      SystemClock.now+=250;
+      var ui=new WindowUi(root);
+      assert !nav.ready(svc,ui,new CompanionPage(ui,order,false));
+    }
+    assert svc.taps==(duplicate?0:1);
+    root.children.clear();
+    var header=root.add(new AccessibilityNodeInfo("Чужой чат",false,90,120,1000,280));
+    root.add(new AccessibilityNodeInfo("Message",true,60,2200,900,2400));
+    var ui=new WindowUi(root);
+    assert !nav.ready(svc,ui,new CompanionPage(ui,order,false));
+    header.desc="Тест";
+    assert nav.ready(svc,ui,new CompanionPage(ui,order,false))==!duplicate;
+  }
+  System.out.println("Local title navigation, duplicate, global results, wrong header: OK");
   System.out.println("OK: voice request, Saved Messages and Gemini, verified draft replacement before single send");
  }
 }
 EOF
-javac -encoding UTF-8 -d . $(find android androidx -name '*.java') Sim.java "$src"/{AppEditor,ChargeMarker,ChargeSession,ChargeExchange,ChargeTreeReader,Order,ReplyTracker,CompanionFlow,CompanionPage,WindowUi,VoicePolicy}.java
+javac -encoding UTF-8 -d . $(find android androidx -name '*.java') Sim.java "$src"/{TelegramSearch,AppEditor,ChargeMarker,ChargeSession,ChargeExchange,ChargeTreeReader,Order,ReplyTracker,CompanionFlow,CompanionPage,WindowUi,VoicePolicy}.java
 java -ea -cp . com.oddsouls.dasha.Sim
