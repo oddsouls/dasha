@@ -4,7 +4,7 @@ import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** Only the user's transcript grants authority. A delegated Gemini question is data. */
+/** Only the user's transcript grants authority and supplies the outgoing text. */
 final class VoiceText {
     static final String DEFAULT_WORD = "Даша";
     private static final Pattern WORD = Pattern.compile("[a-zA-Zа-яА-ЯёЁ]{2,24}");
@@ -19,22 +19,46 @@ final class VoiceText {
             "^(?:отправь|пошли|напиши) (?:сообщение )?" + CHAT
             + "(.+?)(?: (?:в )?" + TG + ")?(?:[:,] +| (?:текст|сообщение|с текстом)[:,]? +)(.+)$", FLAGS);
     private static final Pattern SAVE = Pattern.compile(
-            "^(?:отправь|запиши|сохрани|пошли) (?:сообщение )?(?:в " + TG + " )?в [«\"]?избранное[»\"]?"
+            "^(?:отправь|запиши|сохрани|пошли) (?:сообщение )?(?:в " + TG + " )?в [«\"]?(?:избранное|со ?хран[её]нные сообщения)[»\"]?"
             + "(?: (?:в )?" + TG + ")?(?: (?:ровно )?(?:этот )?(?:текст|сообщение))?[:,]? +(.+)$", FLAGS);
     private static final Pattern TO_TELEGRAM = Pattern.compile(
             "^(?:отправь|пошли|напиши|сохрани|запиши) (?:сообщение )?в " + TG
             + "[:,]? +(?:текст[:,]? +|сообщение[:,]? +)?(.+)$", FLAGS);
-    private static final Pattern ASK_ZHANNA = Pattern.compile(
-            "^(?:(?:ты )?просишь дашу передать жанне (?:твой|свой) вопрос"
-            + "|(?:спроси|расспроси) (?:у жанны|жанну)|(?:узнай|уточни|выясни) у жанны"
-            + "|попроси жанну|(?:задай|передай|отправь) жанне(?: (?:мой|свой|этот|твой))? вопрос"
-            + "|задай вопрос жанне|передай жанне)(?:[\\s,:.!?].*)?$", FLAGS);
-    private static final Pattern FOR_ZHANNA = Pattern.compile(
-            "^(?:(?:поняла?|хорошо)[,:.!]? +)?(?:жанна[,!:—] +"
-            + "|даша,? (?:передай жанне (?:мой |этот )?вопрос|спроси у жанны)[:,] +)"
-            + "[«\"]?([^?]{1,2999}\\?)[»\"]?(?: а когда она ответит,? передай мне ответ[.!]?)?$", FLAGS);
+    private static final String ZHANNA = "(?:жанна|жанне|жанну|жанны)";
     private static final Pattern GEMINI = Pattern.compile(
-            "^(?:спроси (?:у )?|отправь (?:в )?|напиши в )" + GEM + "[:,]? +(.+)$", FLAGS);
+            "^(?:спроси (?:у )?|(?:узнай|уточни|выясни) у |передай |отправь (?:в )?|напиши (?:в )?)"
+            + "(?:" + GEM + "|" + ZHANNA + ")[:,]? +(.+)$", FLAGS);
+    private static final Pattern DATE_ORDER = Pattern.compile(
+            "^(?:отправь|пошли|напиши|сохрани|запиши) (?:в " + TG + "(?: в избранное)?"
+            + "|в (?:избранное|со ?хран[её]нные сообщения)(?: (?:в )?" + TG + ")?"
+            + "|(в " + GEM + "|жанне))[:,]? +дату[.!…]*$", FLAGS);
+
+    private static VoiceCommand.Tool dateDestination(String word, String text) {
+        if (text.length() > 160) return null;
+        String line = withoutAddress(word, text).replaceAll("\\s+", " ");
+        Matcher order = DATE_ORDER.matcher(line);
+        if (!order.matches()) return null;
+        return order.group(1) == null ? VoiceCommand.Tool.SAVED : VoiceCommand.Tool.GEMINI;
+    }
+
+    // Only classify the next visible turn. Never convert or reconstruct the date.
+    private static final Pattern DATE_TOKEN = Pattern.compile(
+            "[0-9]{1,4}|ноль|нуль|один|два|две|три|четыре|пять|шесть|семь|восемь|девять"
+            + "|(?:десят|одиннадцат|двенадцат|тринадцат|четырнадцат|пятнадцат|шестнадцат|семнадцат"
+            + "|восемнадцат|девятнадцат|двадцат|тридцат)(?:ь|ое|ого|ый)"
+            + "|(?:перв|втор|четверт|пят|шест|седьм|восьм|девят|сороков|тысячн)(?:ое|ого|ый|ой)"
+            + "|третье|третьего|третий|сорок|пятьдесят|шестьдесят|семьдесят|восемьдесят|девяносто"
+            + "|тысяча|тысячи|девятьсот|восемьсот|января|февраля|марта|апреля|мая|июня|июля"
+            + "|августа|сентября|октября|ноября|декабря|год|года");
+
+    private static boolean dictatedDate(String text) {
+        if (text.length() > 200) return false;
+        String[] parts = text.toLowerCase(Locale.ROOT).replace('ё', 'е').split("[\\s\\u00a0,./…–-]+");
+        if (parts.length < 2) return false;
+        for (String part : parts) if (!DATE_TOKEN.matcher(part).matches()) return false;
+        return true;
+    }
+
     private static final Pattern TYPE = Pattern.compile(
             "^(?:введи|напечатай|впиши)(?: в (" + TG + "|" + GEM + "))?(?: текст)?[:,]? +(.+)$", FLAGS);
     private static final Pattern OPEN = Pattern.compile("^(?:открой|запусти) (?:приложение )?(.{1,160})$", FLAGS);
@@ -50,7 +74,7 @@ final class VoiceText {
         return s;
     }
 
-    private static String payload(String raw) {
+    private static String chatTitle(String raw) {
         String value = raw.trim();
         if (value.startsWith("«") && value.endsWith("»") || value.startsWith("\"") && value.endsWith("\"") && value.length() >= 2)
             value = value.substring(1, value.length() - 1).trim();
@@ -69,27 +93,31 @@ final class VoiceText {
             String spoken = withoutAddress(word, text).toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
             return timeRequest(spoken) ? VoiceCommand.local(id, VoiceCommand.Tool.TIME, null, null) : null;
         }
-        String line = withoutAddress(word, text);
+        // Match separators on a copy, then slice the original transcript at the same offset.
+        String line = withoutAddress(word, text.replace('\u00a0', ' '));
+        if (DATE_ORDER.matcher(line).matches()) return null;
+        String trimmed = text.trim();
+        String original = trimmed.substring(trimmed.length() - line.length());
         Matcher m = CHAT_SEND.matcher(line);
-        if (m.matches()) return named(id, payload(m.group(1)), payload(m.group(2)));
+        if (m.matches()) return named(id, chatTitle(m.group(1)), original.substring(m.start(2)));
         m = SAVE.matcher(line);
-        if (m.matches()) return VoiceCommand.local(id, VoiceCommand.Tool.SAVED, null, payload(m.group(1)));
+        if (m.matches()) return VoiceCommand.local(id, VoiceCommand.Tool.SAVED, null, original.substring(m.start(1)));
         m = TO_TELEGRAM.matcher(line);
         if (m.matches()) {
-            String body = payload(m.group(1));
+            String body = original.substring(m.start(1));
             if (body.matches("(?iu)^(?:(?:в )?(?:чат|группу|канал|избранное)|текст|сообщение|для|пользователю|контакту)(?:[ ,.:!?].*)?$"))
                 return null;
             return VoiceCommand.local(id, VoiceCommand.Tool.SAVED, null, body);
         }
         m = GEMINI.matcher(line);
-        if (m.matches()) return VoiceCommand.local(id, VoiceCommand.Tool.GEMINI, null, payload(m.group(1)));
+        if (m.matches()) return VoiceCommand.local(id, VoiceCommand.Tool.GEMINI, null, original.substring(m.start(1)));
         m = TYPE.matcher(line);
-        if (m.matches()) return VoiceCommand.local(id, VoiceCommand.Tool.TYPE, target(m.group(1)), payload(m.group(2)));
+        if (m.matches()) return VoiceCommand.local(id, VoiceCommand.Tool.TYPE, target(m.group(1)), original.substring(m.start(2)));
         if (line.matches("(?iu)^предложи инструмент[:,]? .+"))
             return VoiceCommand.local(id, VoiceCommand.Tool.SUGGEST, null, line.replaceFirst("(?iu)^предложи инструмент[:,]? +", ""));
         line = line.replaceFirst("[?!.…]+$", "").trim().replaceFirst("(?iu),? пожалуйста$", "");
         m = CHAT_READ.matcher(line);
-        if (m.matches()) return named(id, payload(m.group(1)), null);
+        if (m.matches()) return named(id, chatTitle(m.group(1)), null);
         m = OPEN.matcher(line);
         if (m.matches()) return VoiceCommand.local(id, VoiceCommand.Tool.OPEN, target(m.group(1)), null);
         m = SHOT.matcher(line);
@@ -136,11 +164,8 @@ final class VoiceText {
         private String phrase;
         private long identity;
         private boolean ambiguous;
-        private int assistantTop = Integer.MIN_VALUE;
-        private String assistantQuestion;
-        private boolean waitingForZhanna;
-
-        boolean waitingForZhanna() { return waitingForZhanna; }
+        private String preceding;
+        private int precedingY = Integer.MIN_VALUE;
         private String reason = "";
         static boolean userPosition(int left, int right, boolean frame) {
             // Vivo's user text ends at 89% of the screen width, its bubble at 94%.
@@ -150,20 +175,23 @@ final class VoiceText {
 
         void observe(String text, int leftPercent, int y, int nodeId) {
             if (text == null || text.isEmpty()) return;
-            if (leftPercent < 18) {
-                if (leftPercent < 0 || leftPercent > 12 || y < assistantTop || text.length() > 3200) return;
-                Matcher match = FOR_ZHANNA.matcher(text.trim().replaceAll("\\s+", " "));
-                if (match.matches()) {
-                    assistantQuestion = y == assistantTop ? null : match.group(1).trim();
-                    assistantTop = y;
-                }
-                return;
-            }
+            if (leftPercent < 18) return;
             if (text.startsWith("Dasha phone bridge.") || text.startsWith("Результат Даши.")
                     || text.startsWith("Ошибка Даши.") || text.startsWith(VoiceCommand.SPEECH_RULE))
                 receiptY = Math.max(receiptY, y);
-            if (y < bottom) return;
-            if (y == bottom && !text.equals(phrase)) { ambiguous = true; return; }
+            if (y < bottom) {
+                if (y > precedingY) {
+                    precedingY = y;
+                    preceding = text;
+                } else if (y == precedingY && !text.equals(preceding)) preceding = null;
+                return;
+            }
+            if (y == bottom) {
+                if (!text.equals(phrase)) ambiguous = true;
+                return;
+            }
+            precedingY = bottom;
+            preceding = ambiguous ? null : phrase;
             bottom = y;
             ambiguous = false;
             phrase = text;
@@ -179,17 +207,14 @@ final class VoiceText {
             if (identity == 0) { reason = "Справа нет видимой реплики пользователя"; return null; }
             if (bottom <= receiptY) { reason = "Жду вопрос после ответа Даши"; return null; }
             if (identity == previous) { reason = "Эту реплику уже проверили"; return null; }
-            waitingForZhanna = false;
             VoiceCommand command = read(word, phrase, id);
-            if (command == null && phrase.length() <= 3200
-                    && ASK_ZHANNA.matcher(withoutAddress(word, phrase).replaceAll("\\s+", " ")).matches()) {
-                // Both turns must be visible in the same scan, in the correct order.
-                if (assistantTop <= bottom || assistantQuestion == null) {
-                    waitingForZhanna = true;
-                    reason = "Жду вопрос ChatGPT к Жанне под вашей просьбой";
-                    return null;
-                }
-                command = VoiceCommand.local(id, VoiceCommand.Tool.GEMINI, null, assistantQuestion);
+            if (command == null && preceding != null && precedingY > receiptY && dictatedDate(phrase)) {
+                VoiceCommand.Tool destination = dateDestination(word, preceding);
+                if (destination != null) command = VoiceCommand.local(id, destination, null, phrase);
+            }
+            if (command == null && dateDestination(word, phrase) != null) {
+                reason = "Жду продиктованную дату в следующей реплике";
+                return null;
             }
             if (command == null) { reason = "Видимая реплика не соответствует поручению"; return null; }
             if (command.tool != null && command.tool.switchesApp() && !ready && !receiptVisible()) {

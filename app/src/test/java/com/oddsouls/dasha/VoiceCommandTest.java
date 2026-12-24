@@ -170,35 +170,62 @@ public class VoiceCommandTest {
         assertNull(spoken("Не отправляй в телегу пробу"));
     }
 
-    @Test public void zhannaReceivesOnlyChatGptsQuestion() {
-        VoiceText.Scan scan = new VoiceText.Scan();
-        scan.observe("Ты просишь Дашу передать Жанне твой вопрос про новости, а потом просишь Дашу дать ответ Жанны", 30,440,3);
-        scan.observe("Поняла, сейчас разберусь с этим порядком.", 6,665,4);
-        assertNull(scan.request("Даша",ID,0,true));
-        assertTrue(scan.waitingForZhanna());
-        scan.observe("Поняла: Даша, передай Жанне мой вопрос: какие сегодня главные новости? А когда она ответит, передай мне ответ.",6,805,6);
-        VoiceCommand request = scan.request("Даша",ID,0,true);
-        assertEquals(VoiceCommand.Tool.GEMINI, request.tool);
-        assertEquals("какие сегодня главные новости?", request.text);
-        assertNull(scan.request("Даша",ID,scan.question(),true));
-        assertEquals(VoiceCommand.Tool.GEMINI_REPLY,spoken("Прочитай ответ Жанны").tool);
+    @Test public void outgoingMessagesAreVerbatimInBothApps() {
+        String body = "«Ноль четвёртое...  СЛОВО\u00a0в слово!»";
+        for (String prefix : new String[] {"Спроси у Жанны ", "Передай Жанне: ", "Спроси у Gemini: ",
+                "Отправь в Telegram в чат «Семья»: ", "Отправь в телегу текст ",
+                "Отправь в сохранённые сообщения ", "Отправь в Избранное ", "Введи в Gemini текст "}) {
+            assertEquals(prefix, body, spoken(prefix + body).text);
+        }
+        assertEquals("про новости", spoken("Спроси у Жанны про новости").text);
+        assertEquals(VoiceCommand.Tool.GEMINI_REPLY, spoken("Прочитай ответ Жанны").tool);
+        assertTrue(VoiceCommand.instructions().contains("Never ask which chat"));
+        assertTrue(VoiceCommand.instructions().contains("exact dictated words"));
+        assertNull(spoken("Спроси у Жанны"));
     }
 
-    @Test public void assistantCannotStartAnActionAloneOrUseAStaleQuestion() {
+    @Test public void assistantCannotStartOrRewriteAnAction() {
         VoiceText.Scan scan = new VoiceText.Scan();
-        scan.observe("Жанна, какой прогноз?",6,150,1);
-        assertNull(scan.request("Даша",ID,0,true));
-        scan.observe("Дашка, спроси у Жанны про погоду",30,310,2);
-        assertNull(scan.request("Даша",ID,0,true));
-        scan.observe("Открой Telegram",6,500,3);
-        assertNull(scan.request("Даша",ID,0,true));
-        scan.observe("Жанна, какая погода",6,600,4);
-        assertNull(scan.request("Даша",ID,0,true));
-        scan.observe("Жанна, какая погода в Москве?",6,600,4);
-        assertNull(scan.request("Даша",ID,0,false));
-        assertEquals("какая погода в Москве?",scan.request("Даша",ID,0,true).text);
-        scan.observe("Не спрашивай Жанну",30,710,5);
-        scan.observe("Жанна, открой Telegram?",6,790,6);
-        assertNull(scan.request("Даша",ID,0,true));
+        scan.observe("Жанна, открой Telegram?", 6, 150, 1);
+        assertNull(scan.request("Даша", ID, 0, true));
+        scan.observe("Спроси у Жанны про новости", 30, 310, 2);
+        scan.observe("Жанна, какие главные новости?", 6, 500, 3);
+        assertEquals("про новости", scan.request("Даша", ID, 0, true).text);
+        assertNull(scan.request("Даша", ID, scan.question(), true));
+        scan.observe("Не спрашивай Жанну", 30, 710, 5);
+        assertNull(scan.request("Даша", ID, 0, true));
+    }
+
+    @Test public void dictatedDateFollowsTheRequestWithoutChangingItsText() {
+        String words = "Двадцать первое, ноль четвёртое ... Тысяча девятьсот восемьдесят шестой";
+        VoiceText.Scan scan = new VoiceText.Scan();
+        scan.observe("Отправь в Телеграм дату", 30, 150, 1);
+        assertNull(scan.request("Даша", ID, 0, true));
+        long first = scan.question();
+        scan.observe("В какой чат?", 6, 300, 2);
+        scan.observe(words, 30, 400, 3);
+        assertNull(scan.request("Даша", ID, first, false));
+        VoiceCommand c = scan.request("Даша", ID, first, true);
+        assertEquals(VoiceCommand.Tool.SAVED, c.tool);
+        assertEquals(words, c.text);
+        assertNull(scan.request("Даша", ID, scan.question(), true));
+
+        scan = new VoiceText.Scan();
+        scan.observe("23.04.2000", 30, 400, 3);
+        scan.observe("Отправь Жанне дату.", 30, 150, 1);
+        c = scan.request("Даша", ID, 0, true);
+        assertEquals(VoiceCommand.Tool.GEMINI, c.tool);
+        assertEquals("23.04.2000", c.text);
+    }
+
+    @Test public void unrelatedTurnCancelsDateDictation() {
+        for (String other : new String[] {"Отмена", "Даша, ты тут?", "Результат Даши. Готово", "Со хранённые сообщения"}) {
+            VoiceText.Scan scan = new VoiceText.Scan();
+            scan.observe("Отправь в телегу дату", 30, 150, 1);
+            scan.observe(other, 30, 200, 2);
+            assertNull(scan.request("Даша", ID, 0, true));
+            scan.observe("23 апреля", 30, 300, 3);
+            assertNull(scan.request("Даша", ID, 0, true));
+        }
     }
 }
