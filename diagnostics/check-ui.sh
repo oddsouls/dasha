@@ -42,6 +42,15 @@ public class AccessibilityNodeInfo {
  public String desc, text;
  public boolean editable, clickable, password;
  public int l,t,r,b,clicks,writes;
+ public ArrayList<AccessibilityAction> actions=new ArrayList<>();
+ public java.util.function.IntConsumer onAction;
+ public static class AccessibilityAction {
+  public static final AccessibilityAction ACTION_SCROLL_DOWN=new AccessibilityAction(93,"Scroll down");
+  private final int id;private final String name;
+  public AccessibilityAction(int id,String name){this.id=id;this.name=name;}
+  public int getId(){return id;}public String getLabel(){return name;}
+ }
+ public java.util.List<AccessibilityAction> getActionList(){return actions;}
  public ArrayList<AccessibilityNodeInfo> children=new ArrayList<>();
  AccessibilityNodeInfo parent;
  public AccessibilityNodeInfo add(AccessibilityNodeInfo n){n.parent=this;children.add(n);return n;}
@@ -63,14 +72,14 @@ public class AccessibilityNodeInfo {
  public static String pkg="com.openai.chatgpt";
  public String resource;
  public String getViewIdResourceName(){return resource;}
- public String getClassName(){if ("attachment_card".equals(resource))return "android.widget.ImageView";if ("search_result".equals(resource))return "android.view.ViewGroup";return desc==null && text!=null && text.startsWith("Тест")?"android.view.ViewGroup":"android.widget.TextView";}
+ public String getClassName(){if ("attachment_card".equals(resource))return "android.widget.ImageView";if ("preview_list".equals(resource))return "androidx.recyclerview.widget.RecyclerView";if ("search_result".equals(resource))return "android.view.ViewGroup";return desc==null && text!=null && text.startsWith("Тест")?"android.view.ViewGroup":"android.widget.TextView";}
  public String getPackageName(){return pkg;}
  public AccessibilityNodeInfo getParent(){return parent;}
  public int getWindowId(){return 3705;}
  public int getChildCount(){return children.size();}
  public AccessibilityNodeInfo getChild(int i){return children.get(i);}
  public void getBoundsInScreen(Rect a){a.left=l;a.top=t;a.right=r;a.bottom=b;}
- public boolean performAction(int op){if(op==ACTION_CLICK)clicks++;return true;}
+ public boolean performAction(int op){if(op==ACTION_CLICK)clicks++;if(onAction!=null)onAction.accept(op);return true;}
  public boolean performAction(int op,Bundle bundle){if(op!=ACTION_SET_TEXT)return false;text=bundle.text.toString();writes++;return true;}
 }
 EOF
@@ -82,6 +91,7 @@ echo 'package android.os; public class Handler{public static Runnable task;publi
 mkdir -p android/accessibilityservice
 echo 'package android.graphics;public class Path{public void moveTo(float x,float y){}}' >android/graphics/Path.java
 echo 'package android.accessibilityservice;public class GestureDescription{public static class Builder{public Builder addStroke(StrokeDescription s){return this;}public GestureDescription build(){return new GestureDescription();}} public static class StrokeDescription{public StrokeDescription(Object p,int a,int b){}}}' >android/accessibilityservice/GestureDescription.java
+echo 'package android.accessibilityservice; public class AccessibilityService {public static final int GLOBAL_ACTION_BACK=1;}' > android/accessibilityservice/AccessibilityService.java
 cat > Sim.java <<'EOF'
 package com.oddsouls.dasha;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -94,7 +104,18 @@ class ReplyClipboardActivity {
  }
 }
 class CompanionActivity { static void preview(Object c,Order o){} static void show(Object c){} }
+class TelegramNotifications {
+ static class Snapshot {
+  java.util.List<TelegramUnread> messages=java.util.Collections.emptyList();
+  String report(java.util.Set<TelegramUnread> reported){return "";}
+  Runnable afterDelivery(Object service,java.util.Set<TelegramUnread> reported){return ()->{};}
+ }
+ static Snapshot snapshot(){return new Snapshot();}
+}
 class VoiceLaunchService extends android.content.Context {
+ Runnable onBack;
+ void returnToChat(String pkg){}
+ boolean performGlobalAction(int action){if(onBack==null)return false;onBack.run();return true;}
  java.util.List<android.view.accessibility.AccessibilityWindowInfo> getWindows(){return java.util.Collections.emptyList();}
  void beginExternal(long timeout){}
  static final String CHAT = "com.openai.chatgpt";
@@ -216,6 +237,54 @@ class Sim {
   System.out.println("DeepSeek exact text, one click, stale reply blocked, verified Copy, draft preserved: OK");
  }
 
+ static void telegramPreviews() {
+  AccessibilityNodeInfo.pkg=CompanionFlow.TELEGRAM;
+  VoiceLaunchService svc=new VoiceLaunchService();
+  var list=svc.root;
+  add(list,"search",230).desc="Search Chats";
+  var row=add(list,"chat",720);
+  row.actions.add(new AccessibilityNodeInfo.AccessibilityAction(101,"Chat Preview"));
+  var preview=new AccessibilityNodeInfo();
+  var header=add(preview,"header",250);
+  add(header,"portrait",255).desc="Profile photo";
+  add(header,"title",270).text="Чат примера";
+  add(header,"subtitle",301).text="online";
+  var messages=add(preview,"preview_list",250);
+  messages.b=1480;
+  add(messages,"already_read",400).text="Ранее прочитано\nReceived at 09:58";
+  add(messages,"divider",650).text="Unread Messages";
+  var last=add(messages,"incoming",850);
+  last.text="Новое сообщение\nReceived at 09:59Reactions: 👍 1";
+  var menu=add(preview,"menu",1600);
+  menu.clickable=true;
+  add(menu,"mark",1630).text="Mark as read";
+  row.onAction=op->{if(op==101)svc.root=preview;};
+  svc.onBack=()->svc.root=list;
+  menu.onAction=op->{if(op==AccessibilityNodeInfo.ACTION_CLICK)svc.root=list;};
+  String[] result={null};Runnable[] after={null};
+  TelegramInbox.start(svc,(message,success)->{assert success;result[0]=message;},mark->after[0]=mark);
+  for(int i=0;i<3;i++)ChargeBridge.pending.run();
+  assert result[0].contains("Чат «Чат примера»") && result[0].contains("Новое сообщение");
+  assert !result[0].contains("Ранее прочитано") && !result[0].contains("Reactions");
+  assert after[0]!=null && menu.clicks==0;
+  after[0].run();
+  for(int i=0;i<3;i++)ChargeBridge.pending.run();
+  assert menu.clicks==1;
+  TelegramInbox.start(svc,(message,success)->{},mark->after[0]=mark);
+  for(int i=0;i<3;i++)ChargeBridge.pending.run();
+  last.text="Изменённый текст\nReceived at 10:03";
+  after[0].run();
+  for(int i=0;i<3;i++)ChargeBridge.pending.run();
+  assert menu.clicks==1;
+  messages.actions.add(new AccessibilityNodeInfo.AccessibilityAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD,"Scroll forward"));
+  after[0]=null;
+  TelegramInbox.start(svc,(message,success)->{assert success;result[0]=message;},mark->after[0]=mark);
+  for(int i=0;i<3;i++)ChargeBridge.pending.run();
+  assert result[0].contains("Изменённый текст") && after[0]==null && menu.clicks==1;
+  AccessibilityNodeInfo.pkg=VoiceLaunchService.CHAT;
+  System.out.println("Telegram preview: unread divider, mark after delivery, changed and partial previews left unread: OK");
+ }
+
  static void testVoiceDraft(VoiceLaunchService svc,boolean telegram,boolean edited) {
   AccessibilityNodeInfo.pkg=telegram?CompanionFlow.TELEGRAM:"com.google.android.googlequicksearchbox";
   var root=svc.root=new AccessibilityNodeInfo();
@@ -286,7 +355,7 @@ class Sim {
  }
 
  public static void main(String[] args) {
- try { attachments(); } catch(Exception e){throw new RuntimeException(e);} deep(); AccessibilityNodeInfo.pkg=VoiceLaunchService.CHAT;
+ try { attachments(); } catch(Exception e){throw new RuntimeException(e);} deep(); telegramPreviews(); AccessibilityNodeInfo.pkg=VoiceLaunchService.CHAT;
   VoiceLaunchService svc=new VoiceLaunchService();
   AccessibilityNodeInfo home=svc.root;
   AccessibilityNodeInfo top=home.add(new AccessibilityNodeInfo(null,false,978,175,1146,343));
@@ -444,5 +513,5 @@ class Sim {
 }
 EOF
 echo 'package android.view.accessibility; public class AccessibilityWindowInfo { public static int TYPE_APPLICATION=1;public int getType(){return 1;} public int getId(){return 0;} public AccessibilityNodeInfo getRoot(){return null;} }' >android/view/accessibility/AccessibilityWindowInfo.java
-javac -encoding UTF-8 -d . $(find android androidx -name '*.java') Sim.java "$src"/{ShotPicker,DeepSeekFlow,TelegramSearch,TelegramRecipient,AppEditor,ChargeMarker,ChargeSession,ChargeExchange,ChargeTreeReader,Order,ReplyTracker,CompanionFlow,CompanionPage,WindowUi,VoicePolicy}.java
+javac -encoding UTF-8 -d . $(find android androidx -name '*.java') Sim.java "$src"/{ShotPicker,DeepSeekFlow,TelegramSearch,TelegramRecipient,TelegramInbox,TelegramPreview,TelegramUnread,AppEditor,ChargeMarker,ChargeSession,ChargeExchange,ChargeTreeReader,Order,ReplyTracker,CompanionFlow,CompanionPage,WindowUi,VoicePolicy}.java
 java -ea -cp . com.oddsouls.dasha.Sim

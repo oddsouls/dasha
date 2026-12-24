@@ -397,7 +397,7 @@ public final class VoiceLaunchService extends AccessibilityService {
         DeepSeekFlow.changed(event.getPackageName());
         if (CompanionFlow.TELEGRAM.equals(String.valueOf(event.getPackageName()))) {
             TelegramCopy.changed();
-            TelegramInbox.changed(event);
+            TelegramInbox.changed();
         }
         if (android.os.Build.VERSION.SDK_INT >= 34) WindowShot.chatChanged();
         if (CHAT.equals(String.valueOf(event.getPackageName()))) {
