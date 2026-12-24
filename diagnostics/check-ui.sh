@@ -63,7 +63,7 @@ public class AccessibilityNodeInfo {
  public static String pkg="com.openai.chatgpt";
  public String resource;
  public String getViewIdResourceName(){return resource;}
- public String getClassName(){if ("attachment_card".equals(resource))return "android.widget.ImageView";return desc==null && text!=null && text.startsWith("Тест")?"android.view.ViewGroup":"android.widget.TextView";}
+ public String getClassName(){if ("attachment_card".equals(resource))return "android.widget.ImageView";if ("search_result".equals(resource))return "android.view.ViewGroup";return desc==null && text!=null && text.startsWith("Тест")?"android.view.ViewGroup":"android.widget.TextView";}
  public String getPackageName(){return pkg;}
  public AccessibilityNodeInfo getParent(){return parent;}
  public int getWindowId(){return 3705;}
@@ -404,10 +404,45 @@ class Sim {
     assert nav.ready(svc,ui,new CompanionPage(ui,order,false))==!duplicate;
   }
   System.out.println("Local title navigation, duplicate, global results, wrong header: OK");
+  for (int scenario=0;scenario<3;scenario++) {
+    AccessibilityNodeInfo.pkg=CompanionFlow.TELEGRAM;
+    root=svc.root=new AccessibilityNodeInfo();
+    var query=root.add(new AccessibilityNodeInfo("Search Chats",true,45,190,1180,337));
+    CompanionFlow.sendChat(svc,"Ирине Герде","окей",true,(message,ok)->{});
+    svc.taps=0;
+    for (int i=0;i<2;i++) android.os.Handler.task.run();
+    assert query.text.equals("ирина герд");
+    var target=root.add(new AccessibilityNodeInfo(null,false,0,511,1216,721));
+    target.resource="search_result";
+    target.text="Ирина Герда";
+    if(scenario==1){
+      var duplicate=root.add(new AccessibilityNodeInfo(null,false,0,725,1216,910));
+      duplicate.resource="search_result";
+      duplicate.text="Ирина Герде";
+    }
+    root.add(new AccessibilityNodeInfo(null,false,0,920,1216,1000)).text="Global search";
+    var global=root.add(new AccessibilityNodeInfo(null,false,0,1000,1216,1230));
+    global.resource="search_result";
+    global.text="Ирина Герда, @other";
+    android.os.Handler.task.run();
+    SystemClock.now+=250;
+    if(CompanionFlow.active()) android.os.Handler.task.run();
+    assert svc.taps==(scenario==1?0:1);
+    root.children.clear();
+    root.add(new AccessibilityNodeInfo(scenario==2?"Ирина Герде":"Ирина Герда",false,90,120,1000,280));
+    var input=root.add(new AccessibilityNodeInfo("Message",true,60,2200,900,2400));
+    var send=root.add(new AccessibilityNodeInfo("Send",false,950,2200,1080,2350));
+    send.clickable=true;
+    for(int i=0;i<3 && CompanionFlow.active();i++)android.os.Handler.task.run();
+    if(scenario==0)assert send.clicks==1 && "окей".equals(input.text);
+    else assert send.clicks==0 && input.writes==0;
+    CompanionFlow.cancel("End of simulation");
+  }
+  System.out.println("Spoken Telegram reply: inflection, exactly one send, ambiguity and changed title blocked: OK");
   System.out.println("OK: voice request, Saved Messages and Gemini, verified draft replacement before single send");
  }
 }
 EOF
 echo 'package android.view.accessibility; public class AccessibilityWindowInfo { public static int TYPE_APPLICATION=1;public int getType(){return 1;} public int getId(){return 0;} public AccessibilityNodeInfo getRoot(){return null;} }' >android/view/accessibility/AccessibilityWindowInfo.java
-javac -encoding UTF-8 -d . $(find android androidx -name '*.java') Sim.java "$src"/{ShotPicker,DeepSeekFlow,TelegramSearch,AppEditor,ChargeMarker,ChargeSession,ChargeExchange,ChargeTreeReader,Order,ReplyTracker,CompanionFlow,CompanionPage,WindowUi,VoicePolicy}.java
+javac -encoding UTF-8 -d . $(find android androidx -name '*.java') Sim.java "$src"/{ShotPicker,DeepSeekFlow,TelegramSearch,TelegramRecipient,AppEditor,ChargeMarker,ChargeSession,ChargeExchange,ChargeTreeReader,Order,ReplyTracker,CompanionFlow,CompanionPage,WindowUi,VoicePolicy}.java
 java -ea -cp . com.oddsouls.dasha.Sim

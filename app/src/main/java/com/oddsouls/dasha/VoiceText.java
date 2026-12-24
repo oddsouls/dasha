@@ -21,6 +21,20 @@ final class VoiceText {
     private static final Pattern CHAT_SEND = Pattern.compile(
             "^(?:отправь|пошли|напиши) (?:сообщение )?" + CHAT
             + "(.+?)(?: (?:в )?" + TG + ")?(?:[:,] +| (?:текст|сообщение|с текстом)[:,]? +)(.+)$", FLAGS);
+    private static final String REPLY_VERB = "^ответь\\s+(?:(?:в " + TG + "|пожалуйста)\\s+)?";
+    private static final String REPLY_SEPARATOR = "(?:\\s*[:,]\\s*|\\s+[—–-]\\s+|\\s+текст[:,]?\\s+)";
+    private static final String PERSON = TelegramRecipient.NAME_WORD;
+    private static final String LAST_NAME = "(?!(?:текст|сообщение)(?=\\s|[:,]|$))" + PERSON;
+    private static final Pattern REPLY_QUOTED = Pattern.compile(REPLY_VERB
+            + "(?:«([^»\\r\\n]+)»|\"([^\"\\r\\n]+)\")(?:\\s+в " + TG + ")?"
+            + "(?:" + REPLY_SEPARATOR + "|\\s+)(\\S.*)$", FLAGS | Pattern.DOTALL);
+    private static final Pattern REPLY_NAMED = Pattern.compile(REPLY_VERB + "(" + PERSON + "(?:\\s+" + LAST_NAME
+            + ")?)(?:\\s+в " + TG + ")?" + REPLY_SEPARATOR + "(\\S.*)$", FLAGS | Pattern.DOTALL);
+    private static final Pattern REPLY_FULL_NAME = Pattern.compile(REPLY_VERB + "(" + PERSON + "\\s+" + LAST_NAME
+            + ")(?:\\s+в " + TG + ")?\\s+(\\S.*)$", FLAGS | Pattern.DOTALL);
+    private static final Pattern OTHER_REPLY_APP = Pattern.compile(
+            "^(?:в|через|по)\\s+(?:whatsapp|ватсап[еау]?|вотсап[еау]?|gemini|джемини|джиминай|"
+            + "deepseek|дипсик[еу]?|viber|вайбер[еу]?|signal|сигнал[еу]?|sms|смс)(?=\\s|[:,.!?]|$)", FLAGS);
     private static final Pattern SAVE = Pattern.compile(
             "^(?:отправь|запиши|сохрани|пошли) (?:сообщение )?(?:в " + TG + " )?в [«\"]?(?:избранное|со ?хран[её]нные сообщения)[»\"]?"
             + "(?: (?:в )?" + TG + ")?(?: (?:ровно )?(?:этот )?(?:текст|сообщение))?[:,]? +(.+)$", FLAGS);
@@ -106,15 +120,17 @@ final class VoiceText {
 
     static VoiceCommand read(String word, String text, String id) {
         if (text == null || text.length() > 3200) return null;
+        String trimmed = text.trim();
+        // Keep the original payload, even when speech recognition inserts line breaks.
+        String line = withoutAddress(word, trimmed.replace('\u00a0', ' '));
+        String original = trimmed.substring(trimmed.length() - line.length());
+        if (line.matches("(?isu)^ответь\\s+.*")) return directTelegramReply(line, original, id);
         if (text.contains("\n") || text.contains("\r")) {
             String spoken = withoutAddress(word, text).toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
             return reading(normalizeQuery(spoken), id);
         }
         // Match separators on a copy, then slice the original transcript at the same offset.
-        String line = withoutAddress(word, text.replace('\u00a0', ' '));
         if (DATE_ORDER.matcher(line).matches()) return null;
-        String trimmed = text.trim();
-        String original = trimmed.substring(trimmed.length() - line.length());
         Matcher m = DEEP_ATTACHMENT.matcher(line);
         if (m.matches()) {
             int index = m.group(1) != null ? 1 : 3;
@@ -175,6 +191,28 @@ final class VoiceText {
         else if (q.matches("список команд(?: даши)?|что умеет даша")) return VoiceCommand.read("TOOLS D" + id, id);
         else return null;
         return VoiceCommand.local(id, tool, null, null);
+    }
+
+    private static VoiceCommand directTelegramReply(String line, String original, String id) {
+        Matcher quoted = REPLY_QUOTED.matcher(line);
+        if (quoted.matches()) {
+            String name = quoted.group(1) != null ? quoted.group(1) : quoted.group(2);
+            String message = original.substring(quoted.start(3));
+            return OTHER_REPLY_APP.matcher(message).find() ? null : named(id, name.trim(), message);
+        }
+        Matcher m = REPLY_NAMED.matcher(line);
+        if (!m.matches()) {
+            m = REPLY_FULL_NAME.matcher(line);
+            if (!m.matches()) return null;
+        }
+        String person = m.group(1).trim();
+        String message = original.substring(m.start(2));
+        if (OTHER_REPLY_APP.matcher(message).find()
+                || person.matches("(?iu)^(?:мне|ему|ей|им|нам|всем|себе|в|через|пожалуйста)(?:\\s.*)?$")
+                || person.matches("(?iu).*\\s+(?:и|или|либо)$")) return null;
+        if ("Избранное".equalsIgnoreCase(person) || "Saved Messages".equalsIgnoreCase(person))
+            return named(id, person, message);
+        return VoiceCommand.replyToPerson(id, person, message);
     }
 
     private static String normalizeQuery(String line) {

@@ -304,7 +304,7 @@ final class VoiceCommands {
             case CHAT_SEND:
                 running = true;
                 service.beginExternal();
-                CompanionFlow.sendChat(service, command.app, command.text, (report, success) -> {
+                CompanionFlow.sendChat(service, command.app, command.text, command.spokenRecipient, (report, success) -> {
                     service.returnToChat(CompanionFlow.TELEGRAM);
                     complete(command, report, success);
                 });

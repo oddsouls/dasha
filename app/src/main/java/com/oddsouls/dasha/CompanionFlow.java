@@ -18,7 +18,7 @@ final class CompanionFlow implements Runnable {
     static String reply;
     static String source;
     private final VoiceLaunchService service;
-    private final Order order;
+    private Order order;
     private final boolean readOnly;
     private final java.util.function.BiConsumer<String, Boolean> voiceResult;
     private long deadline;
@@ -80,7 +80,7 @@ final class CompanionFlow implements Runnable {
         MAIN.postDelayed(current, 0);
     }
 
-    static void sendChat(VoiceLaunchService service, String chat, String text,
+    static void sendChat(VoiceLaunchService service, String chat, String text, boolean spokenRecipient,
                          java.util.function.BiConsumer<String, Boolean> result) {
         Order order = new Order(true, chat, text);
         if (CompanionPage.savedTitle(chat)) {
@@ -93,7 +93,7 @@ final class CompanionFlow implements Runnable {
             return;
         }
         current = new CompanionFlow(service, order, false, result);
-        current.search = new TelegramSearch(chat);
+        current.search = new TelegramSearch(chat, spokenRecipient);
         status = "Ищу чат Telegram";
         MAIN.postDelayed(current, 0);
     }
@@ -222,6 +222,11 @@ final class CompanionFlow implements Runnable {
             return;
         }
         if (!order.telegram && voiceResult != null && !AppEditor.geminiWindow(ui)) return;
+        if (search != null && window < 0 && search.matchedTitle() != null
+                && !order.name.equals(search.matchedTitle())) {
+            // Validate the composer against the exact title that was selected in local search.
+            order = new Order(true, search.matchedTitle(), order.message);
+        }
         CompanionPage page = voiceResult == null || !order.telegram || search != null ? new CompanionPage(ui, order, window >= 0 && exchange.pending())
                 : new CompanionPage(ui, order, window >= 0 && exchange.pending(), true, selected);
         if (search != null && window < 0 && !search.ready(service, ui, page)) {

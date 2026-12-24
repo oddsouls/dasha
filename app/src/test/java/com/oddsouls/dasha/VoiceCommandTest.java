@@ -142,6 +142,44 @@ public class VoiceCommandTest {
         assertNotNull(read("TIME junk").error);
     }
 
+    @Test public void replyToNamedPersonDefaultsToTelegram() {
+        for (String phrase : new String[] {"Ответь Ирине Герде окей", "ответь ирине герда окей",
+                "Даша, ответь Ирине Герде, окей", "Ответь в телеграме Ирине Герде окей",
+                "Ответь Ирине Герде в телеге окей"}) {
+            VoiceCommand command = spoken(phrase);
+            assertNotNull(phrase, command);
+            assertEquals(VoiceCommand.Tool.CHAT_SEND, command.tool);
+            assertEquals("окей", command.text);
+            assertTrue(command.spokenRecipient);
+            TelegramRecipient recipient = new TelegramRecipient(command.app, command.spokenRecipient);
+            assertTrue(recipient.matches("Ирина Герда"));
+            assertFalse(recipient.matches("Ирина"));
+            assertFalse(recipient.matches("Ирина Герда Работа"));
+            assertFalse(recipient.matches("Ирина Герман"));
+        }
+    }
+
+    @Test public void replyPreservesTextAndUsesExactQuotedTitles() {
+        VoiceCommand c = spoken("Ответь «Ирина Герда»: Окей,  я поняла!\nБуду в 15:10.");
+        assertNotNull(c);
+        assertEquals("Ирина Герда", c.app);
+        assertFalse(c.spokenRecipient);
+        assertEquals("Окей,  я поняла!\nБуду в 15:10.", c.text);
+        c = spoken("Ответь Олегу: ОК");
+        assertEquals("ОК", c.text);
+        assertTrue(new TelegramRecipient(c.app, c.spokenRecipient).matches("Олег"));
+        assertEquals("Олегу", spoken("Ответь Олегу текст: ОК").app);
+        assertTrue(new TelegramRecipient("Сергею Иванову", true).matches("Сергей Иванов"));
+        assertTrue(new TelegramRecipient("Анне Смирновой", true).matches("Анна Смирнова"));
+        assertEquals(VoiceCommand.Tool.SAVED, spoken("Ответь «Избранное»: Тест").tool);
+    }
+
+    @Test public void incompleteRepliesAndOtherAppsDoNotSendInTelegram() {
+        for (String phrase : new String[] {"Не отвечай Ирине Герде окей", "Ответь Ирине Герде",
+                "Ответь мне, окей", "Ответь Ирине и Олегу окей", "Ответь в WhatsApp Ирине Герде окей",
+                "Ответь Ирине Герде в WhatsApp окей"}) assertNull(phrase, spoken(phrase));
+    }
+
     @Test public void exactTelegramDestinationAndPayload() {
         VoiceCommand c = spoken("Отправь в чат Семья текст Скоро буду");
         assertEquals(VoiceCommand.Tool.CHAT_SEND, c.tool);

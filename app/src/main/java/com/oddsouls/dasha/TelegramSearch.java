@@ -10,13 +10,28 @@ import java.util.Locale;
 
 /** Telegram local search only. Never open a global result or a message search hit. */
 final class TelegramSearch {
-    private final String title;
+    private final TelegramRecipient recipient;
+    private String matchedTitle;
     private boolean backed, focused, written, selected;
     private long stableSince;
     private String candidate;
     String failure;
 
-    TelegramSearch(String name) { title = name; }
+    TelegramSearch(String name) { this(name, false); }
+
+    TelegramSearch(String name, boolean spoken) {
+        recipient = new TelegramRecipient(name, spoken);
+    }
+
+    String matchedTitle() { return matchedTitle; }
+
+    private String resultTitle(AccessibilityNodeInfo row) {
+        String text = recipient.visibleTitle(WindowUi.text(row.getText()));
+        String description = recipient.visibleTitle(WindowUi.text(row.getContentDescription()));
+        if (text != null && description != null && !text.equalsIgnoreCase(description)) return null;
+        return text != null ? text : description;
+    }
+
 
     private static boolean search(String value) {
         String s = value.toLowerCase(Locale.ROOT);
@@ -48,11 +63,12 @@ final class TelegramSearch {
             }
             return false;
         }
+        String query = recipient.query;
         String text = WindowUi.contents(field);
         if (!search(WindowUi.text(field.getContentDescription())) && !search(WindowUi.text(field.getHintText()))
-                && !search(text) && !(written && title.equals(text))) return false;
+                && !search(text) && !(written && query.equals(text))) return false;
         if (!focused) {
-            if (!text.isEmpty() && !search(text) && !title.equalsIgnoreCase(text)) {
+            if (!text.isEmpty() && !search(text) && !query.equalsIgnoreCase(text)) {
                 failure = "В поиске Telegram уже есть другой запрос. Очистите поиск.";
                 return false;
             }
@@ -62,12 +78,12 @@ final class TelegramSearch {
         if (!written) {
             if (!field.isFocused() && !ui.hasLabel(s -> "Recent".equals(s) || "Недавние".equals(s))) return false;
             Bundle args = new Bundle();
-            args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, title);
+            args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, query);
             written = field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
             if (!written) failure = "Telegram не принял название чата в поиске.";
             return false;
         }
-        if (!title.equals(text)) return false;
+        if (!query.equals(text)) return false;
         Rect bounds = new Rect();
         field.getBoundsInScreen(bounds);
         int start = bounds.bottom, limit = ui.screen.bottom;
@@ -78,28 +94,30 @@ final class TelegramSearch {
                 limit = Math.min(limit, bounds.top);
         }
         AccessibilityNodeInfo row = null;
+        String resolved = null;
         for (AccessibilityNodeInfo n : ui.nodes) {
             if (n.isEditable() || !WindowUi.text(n.getClassName()).endsWith("ViewGroup")) continue;
             n.getBoundsInScreen(bounds);
             if (bounds.top < start || bounds.bottom > limit || bounds.width() < ui.screen.width()/2) continue;
-            if (!Order.searchTitle(title,WindowUi.text(n.getText()))
-                    && !Order.searchTitle(title,WindowUi.text(n.getContentDescription()))) continue;
+            String name = resultTitle(n);
+            if (name == null) continue;
             if (row != null) {
                 failure = "В Telegram несколько чатов с таким именем. Уточните адресата.";
                 return false;
             }
             row = n;
+            resolved = name;
         }
         if (row == null) { candidate = null; return false; }
         row.getBoundsInScreen(bounds);
-        String key = row.hashCode() + "/" + bounds.top;
+        String key = row.hashCode() + "/" + bounds.top + "/" + resolved;
         long now = SystemClock.elapsedRealtime();
         if (!key.equals(candidate)) { candidate = key; stableSince = now; return false; }
         if (now - stableSince < 180) return false;
-        if (!ui.valid(service, row) || !ui.valid(service, field) || !title.equals(WindowUi.contents(field))) return false;
-        if (!Order.searchTitle(title,WindowUi.text(row.getText()))
-                && !Order.searchTitle(title,WindowUi.text(row.getContentDescription()))) return false;
+        if (!ui.valid(service, row) || !ui.valid(service, field) || !query.equals(WindowUi.contents(field))) return false;
+        if (!resolved.equals(resultTitle(row))) return false;
         selected = tap(service, ui, row);
+        if (selected) matchedTitle = resolved;
         if (!selected) failure = "Telegram не принял выбор чата.";
         return false;
     }
