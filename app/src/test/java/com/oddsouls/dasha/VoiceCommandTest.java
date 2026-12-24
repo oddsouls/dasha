@@ -185,6 +185,20 @@ public class VoiceCommandTest {
         assertNull(spoken("Пришли файл ключ.apk"));
     }
 
+    @Test public void requestToCheckTelegramReadsUnreadWithoutSending() {
+        for (String phrase : new String[] {"Проверь Телеграм", "Даша, какие новые сообщения в телеге?",
+                "Есть ли непрочитанные сообщения в Телеграме?", "Что нового в Telegram?",
+                "Прочитай новые сообщения из телеги"}) {
+            VoiceCommand command = spoken(phrase);
+            assertNotNull(phrase, command);
+            assertEquals(VoiceCommand.Tool.TELEGRAM_UNREAD, command.tool);
+            assertNull(command.text);
+        }
+        assertNull(spoken("Не проверяй Телеграм"));
+        assertNull(spoken("Телега"));
+        assertEquals(VoiceCommand.Tool.TELEGRAM_REPLY, spoken("Прочитай из телеги").tool);
+    }
+
     @Test public void dimaUsesOnlyExplicitDeepSeekRequests() {
         VoiceCommand c = spoken("Дашка, спроси у Димы про новости");
         assertEquals(VoiceCommand.Tool.DEEPSEEK, c.tool);

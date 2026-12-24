@@ -155,6 +155,8 @@ final class VoiceText {
         if (m.matches()) return VoiceCommand.local(id, VoiceCommand.Tool.OPEN, target(m.group(1)), null);
         m = SHOT.matcher(line);
         if (m.matches()) return VoiceCommand.local(id, VoiceCommand.Tool.SCREENSHOT, target(m.group(1)), null);
+        if (line.matches("(?iu)^(?:проверь|посмотри|прочитай)(?: мне)? " + TG + "$"))
+            return VoiceCommand.local(id, VoiceCommand.Tool.TELEGRAM_UNREAD, null, null);
         String q = normalizeQuery(line);
         VoiceCommand reading = reading(q, id);
         if (reading != null) return reading;
@@ -191,10 +193,19 @@ final class VoiceText {
         if (timeRequest(q)) tool = VoiceCommand.Tool.TIME;
         else if (q.matches("(?:(?:какой|каков|сколько|сколько процентов) )?(?:сейчас )?(?:осталось )?(?:уровень |процент )?(?:заряд[а]?|зарядки|батарея|батареи|батарейки|аккумулятора)(?: (?:телефона|на телефоне|аккумулятора|батареи|батарейки|осталось|сейчас|в процентах|у телефона))*"))
             tool = VoiceCommand.Tool.BATTERY;
+        else if (telegramUnread(q)) tool = VoiceCommand.Tool.TELEGRAM_UNREAD;
         else if (q.matches("(?:(?:какая|какое) )?(?:сейчас )?(?:(?:средняя|текущая|среднее|текущее) )?(?:мощность|энергопотребление|потребление(?: электроэнергии)?)(?: (?:телефона|на телефоне|за (?:15|пятнадцать) секунд|сейчас))*"))
             tool = VoiceCommand.Tool.POWER;
         else return null;
         return VoiceCommand.local(id, tool, null, null);
+    }
+
+    private static boolean telegramUnread(String q) {
+        return q.matches("(?:почитай |прочитай |зачитай |посмотри |проверь )?"
+                        + "(?:(?:есть ли|были ли|какие|что за|поступили ли|пришли ли) )?"
+                        + "(?:новые|непрочитанные|новых|непрочитанных)(?: мне)? сообщени[яй] (?:в|из) " + TG)
+                || q.matches("(?:что нового|есть что новое|есть ли что новое) в " + TG)
+                || q.matches("(?:есть ли|были ли|пришли ли) сообщени[яй] в " + TG);
     }
 
     private static boolean timeRequest(String q) {
@@ -267,7 +278,7 @@ final class VoiceText {
             }
             if (command == null) { reason = "Видимая реплика не соответствует поручению"; return null; }
             if (command.tool != null && command.tool.switchesApp() && !ready && !receiptVisible()) {
-                reason = "Не подтверждено начало диалога. Переключение отменено";
+                reason = "На экране нет начала диалога. Переключение отменено";
                 return null;
             }
             return command;

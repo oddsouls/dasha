@@ -165,7 +165,7 @@ final class DeepSeekFlow implements Runnable {
                 return;
             }
             if (!picker.selected()) return;
-            stage = "DeepSeek не подтвердил одно вложение. Проверьте поле сообщения.";
+            stage = "В поле DeepSeek должно быть одно вложение с указанным именем.";
             if (attachments != 1 || !named) return;
         } else if (field == null) {
             if (!focused) {
@@ -269,7 +269,7 @@ final class DeepSeekFlow implements Runnable {
         long since = System.currentTimeMillis();
         if (!click(ui, a.button)) { end("DeepSeek не разрешил копирование.", false); return; }
         copying = true;
-        stage = "DeepSeek. Android не подтвердил чтение буфера обмена.";
+        stage = "DeepSeek. Android не передал данные из буфера обмена.";
         deadline = now + 4000;
         service.beginExternal(5000);
         ChargeBridge.MAIN.removeCallbacks(this);

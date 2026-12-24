@@ -39,7 +39,7 @@ public final class VoiceLaunchService extends AccessibilityService {
 
     private void retrying(String nextMethod) {
         if (pendingMethod != null)
-            ErrorLog.write(this, "Голос не подтверждён · " + pendingMethod + ". Следующая попытка · " + nextMethod);
+            ErrorLog.write(this, "Голосовой экран не появился · " + pendingMethod + ". Следующая попытка · " + nextMethod);
         pendingMethod = nextMethod;
     }
     private String lastCheck = "Окно ChatGPT ещё не проверено";
@@ -379,7 +379,7 @@ public final class VoiceLaunchService extends AccessibilityService {
                 if (ui.generating) return "ChatGPT ещё отвечает · жду окончания";
                 if (ui.blocked) return "Android ограничил чтение окна ChatGPT";
                 if (ui.has(VoicePolicy::attachment)) return "Поле ChatGPT занято вложением";
-                if (start != null) return launchStatus + " · голос пока не подтверждён";
+                if (start != null) return launchStatus + " · открывается голосовой режим";
                 return "Кнопку голоса не видно · " + launchStatus;
         }
     }
@@ -394,7 +394,10 @@ public final class VoiceLaunchService extends AccessibilityService {
         VoiceAppAction.changed(event.getPackageName());
         CompanionFlow.changed(event.getPackageName());
         DeepSeekFlow.changed(event.getPackageName());
-        if (CompanionFlow.TELEGRAM.equals(String.valueOf(event.getPackageName()))) TelegramCopy.changed();
+        if (CompanionFlow.TELEGRAM.equals(String.valueOf(event.getPackageName()))) {
+            TelegramCopy.changed();
+            TelegramInbox.changed(event);
+        }
         if (android.os.Build.VERSION.SDK_INT >= 34) WindowShot.chatChanged();
         if (CHAT.equals(String.valueOf(event.getPackageName()))) {
             if (ChargeBridge.tree != null) ChargeBridge.tree.changed();
@@ -412,6 +415,7 @@ public final class VoiceLaunchService extends AccessibilityService {
         VoiceAppAction.cancel();
         DeepSeekFlow.cancel();
         TelegramCopy.cancel();
+        TelegramInbox.cancel();
         ReplyClipboardActivity.cancel();
         if (android.os.Build.VERSION.SDK_INT >= 34) WindowShot.cancel();
         ShotProvider.discard();

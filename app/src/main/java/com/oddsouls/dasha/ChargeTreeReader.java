@@ -112,7 +112,7 @@ final class ChargeTreeReader implements Runnable {
         if (!composer && !page.fields.isEmpty() && !exchange.pending()) {
             session.status = page.fields.size() > 1
                     ? "Несколько полей без однозначной метки. Коснитесь поля сообщения."
-                    : "Поле найдено, но Android не подтвердил, что это поле сообщения.";
+                    : "Android показывает поле без признаков редактора сообщения.";
             return;
         }
         if (page.editor == null && page.voice && page.placeholder != null
@@ -168,7 +168,7 @@ final class ChargeTreeReader implements Runnable {
                 } else if (reply) {
                     ChargeBridge.finishTest(service, clicked
                             ? "Запрошена отправка заряда. Проверьте чат."
-                            : "Отправка заряда не подтверждена. Проверьте поле в ChatGPT.");
+                            : "Проверьте поле с зарядом в ChatGPT и отправьте вручную.");
                 } else {
                     session.status = clicked ? "Запрошена отправка инструкции. Жду ответ ChatGPT."
                             : "Проверьте отправку инструкции. Повтора не будет.";

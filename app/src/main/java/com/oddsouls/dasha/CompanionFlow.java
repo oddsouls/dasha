@@ -159,11 +159,13 @@ final class CompanionFlow implements Runnable {
                 if (clicked || readOnly) end(null, false);
                 else end("Не удалось ввести вопрос в Gemini.");
             }
-            else if (voiceResult != null)
-                end(clicked ? "Telegram принял нажатие «Отправить». Появление записи не подтверждено."
-                        : search != null ? "В Telegram не найден один местный чат с таким заголовком. Отправки не было."
+            else if (voiceResult != null) {
+                if (clicked) {
+                    ErrorLog.write(service, "Telegram. Нажата кнопка «Отправить». Повтора не будет.");
+                    end(null, false);
+                } else end(search != null ? "В Telegram не найден один местный чат с таким заголовком. Отправки не было."
                         : "Не удалось открыть «Избранное» через меню Telegram и отправить текст.");
-            else end(clicked ? "Новый ответ за три минуты не найден. Повтора отправки не будет."
+            } else end(clicked ? "Новый ответ за три минуты не найден. Повтора отправки не будет."
                     : "Время истекло. Проверьте открытый чат.");
             return;
         }
@@ -230,7 +232,7 @@ final class CompanionFlow implements Runnable {
             if (clicked && voiceResult != null && order.telegram) return;
             if (window >= 0) {
                 if (order.telegram || exchange.pending())
-                    end("Не удалось подтвердить чат. Проверьте его вручную.");
+                    end("Заголовок открытого чата отличается от ожидаемого. Проверьте адресата.");
                 return;
             }
             if (voiceResult != null && order.telegram) {
@@ -300,7 +302,7 @@ final class CompanionFlow implements Runnable {
                 status = "Проверяю ответ Gemini в буфере обмена.";
                 ReplyClipboardActivity.read(service, since, false, result, value -> {
                     if (current != this) return;
-                    if (value == null) end("Не удалось подтвердить новый ответ Gemini в буфере. Передача отменена.");
+                    if (value == null) end("В буфере обмена нет текста, совпадающего с ответом Gemini.");
                     else end("Ответ Gemini. " + value, true);
                 });
                 return;
@@ -348,7 +350,7 @@ final class CompanionFlow implements Runnable {
                 if (!page.response.isEmpty()) tracker = new ReplyTracker(page.response, order.message);
                 clicked = true;
                 if (!send.performAction(AccessibilityNodeInfo.ACTION_CLICK))
-                    end("Отправка не подтверждена. Проверьте чат, повтора не будет.");
+                    end("Android отклонил нажатие «Отправить». Проверьте чат.");
                 else status = "Запрошена отправка. Жду ответ.";
                 break;
             case MANUAL:

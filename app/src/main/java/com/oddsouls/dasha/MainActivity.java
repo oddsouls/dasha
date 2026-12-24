@@ -54,6 +54,7 @@ public final class MainActivity extends Activity {
         });
         panel.text("Даша читает ваши фразы в расшифровке. Скажите «Спроси у Жанны про новости». В Gemini уйдёт дословно «про новости». «Дима» означает DeepSeek. Скажите «Спроси у Димы про новости», «Отправь Диме файл Маяк.pdf» или «Отправь Диме скриншот калькулятора». Файлы выбираются по полному имени в Загрузках. «Телега» означает Telegram. Без названия чата текст отправится в «Избранное». Перед вводом в Telegram и Gemini Даша заменяет черновик.");
         panel.text("В ручном режиме Даша читает команды, пока на экране открыт голосовой ChatGPT. Если выйти из чата, Даша не будет запускать его сама. Если одновременно темно и датчик приближения закрыт, Даша гасит или затемняет экран, поддерживает голосовой ChatGPT и выполняет команды. Достаньте телефон, чтобы вернуть управление. Голосовой разговор останется открытым. Пока работает контроль, Даша удерживает телефон от сна. Кнопка питания останавливает контроль.");
+        panel.button("Доступ к уведомлениям Telegram", this::showTelegramNotificationSettings);
         panel.button("Системный помощник", this::showAssistantSettings);
         panel.button("Предложения инструментов", () -> startActivity(new Intent(this, ToolSuggestionsActivity.class)));
         log = new LogPanel(this, panel);
@@ -93,6 +94,14 @@ public final class MainActivity extends Activity {
         ResidentService.takeBack();
         launch = !ResidentService.running();
         refresh();
+    }
+
+    private void showTelegramNotificationSettings() {
+        try {
+            startActivity(TelegramNotifications.settings(this));
+        } catch (android.content.ActivityNotFoundException missing) {
+            startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
+        }
     }
 
     private void addPersonality(Panel panel, Bundle state) {
@@ -185,7 +194,7 @@ public final class MainActivity extends Activity {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode != REQUEST_ASSISTANT_ROLE) return;
         if (resultCode != RESULT_OK)
-            android.widget.Toast.makeText(this, "Назначение помощника не подтверждено.",
+            android.widget.Toast.makeText(this, "Даша не выбрана помощником Android.",
                     android.widget.Toast.LENGTH_SHORT).show();
         showAssistantSettings();
     }

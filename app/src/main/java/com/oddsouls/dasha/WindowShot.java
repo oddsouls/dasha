@@ -32,7 +32,7 @@ final class WindowShot {
     }
     private int window;
     private String stage = "Выбор окна";
-    private final Runnable timeout = () -> fail("Android не ответил за отведённое время. Повторите запрос при стабильном окне.");
+    private final Runnable timeout = () -> finishWait("Android не ответил за отведённое время.");
 
     private WindowShot(VoiceLaunchService service, int origin, BiConsumer<String, Boolean> result) {
         this.service = service;
@@ -109,6 +109,17 @@ final class WindowShot {
             return;
         }
         result.accept(message, false);
+    }
+
+    private void finishWait(String reason) {
+        if (this != current) return;
+        if (picker == null || !picker.sent()) {
+            fail(reason);
+            return;
+        }
+        ErrorLog.write(service, "Даша нажала «Отправить» в ChatGPT. Повтора не будет.");
+        cancel();
+        result.accept(null, false);
     }
 
     private void selectWindow(int retries) {
@@ -262,7 +273,7 @@ final class WindowShot {
                 result.accept("Вложение передано в ChatGPT.", true);
                 return;
             }
-            if (android.os.SystemClock.elapsedRealtime() >= attachmentDeadline) fail(reason);
+            if (android.os.SystemClock.elapsedRealtime() >= attachmentDeadline) finishWait(reason);
             else ChargeBridge.MAIN.postDelayed(submitTask, 125);
         } catch (RuntimeException error) {
             fail("Не удалось проверить отправку (" + error.getClass().getSimpleName() + "). Проверьте чат вручную.");

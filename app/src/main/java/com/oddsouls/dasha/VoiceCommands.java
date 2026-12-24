@@ -125,7 +125,7 @@ final class VoiceCommands {
         updatePreferences();
         long now = SystemClock.elapsedRealtime();
         if (now < retryAt && ChargeBridge.current == null && !initialized)
-            return "Инструкция не подтверждена · " + ChargeBridge.lastStatus.split("\n", 2)[0];
+            return "Передача инструкции · " + ChargeBridge.lastStatus.split("\n", 2)[0];
         if (running) return "Даша выполняет поручение";
         if (busy && result != null) return "Результат готов · жду свободное поле в исходном голосовом чате";
         if (busy) return "Голос включён · жду завершения ответа или освобождения поля";
@@ -169,7 +169,7 @@ final class VoiceCommands {
         if (command == null) {
             if (scan.receiptVisible()) previousQuestion = scan.question();
             if (!lastSkip.equals(scan.reason()) && (scan.reason().startsWith("Несколько")
-                    || scan.reason().startsWith("Не подтверждено") || scan.reason().startsWith("Видимая")))
+                    || scan.reason().startsWith("На экране нет начала") || scan.reason().startsWith("Видимая")))
                 ErrorLog.write(service, scan.reason());
             lastSkip = scan.reason();
             return scan.reason() + " · принято поручений — " + accepted;
@@ -262,6 +262,10 @@ final class VoiceCommands {
                     service.returnToChat(CompanionFlow.TELEGRAM);
                     complete(command, report, success);
                 });
+                break;
+            case TELEGRAM_UNREAD:
+                running = true;
+                TelegramInbox.start(service, (report, success) -> complete(command, report, success));
                 break;
             case CHAT_READ:
             case TELEGRAM_REPLY:

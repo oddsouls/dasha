@@ -77,7 +77,7 @@ final class ShotDownload {
             if (present && context.getContentResolver().delete(uri, null, null) != 1) throw new IOException();
             prefs.edit().remove(name).apply();
         } catch (IOException | RuntimeException unavailable) {
-            ChargeBridge.MAIN.post(() -> ErrorLog.write(context, "Проверьте временный JPEG Даши в Загрузках. Удаление не подтверждено."));
+            ChargeBridge.MAIN.post(() -> ErrorLog.write(context, "Проверьте, остался ли временный JPEG Даши в Загрузках."));
         }
     }
 }

@@ -63,6 +63,10 @@
         <service android:name=".DashaSystemVoiceService$RecognitionPlaceholder"
             android:enabled="@bool/dasha_system_voice_service_enabled"
             android:exported="false"/>
+        <service android:name=".TelegramNotifications" android:label="Даша — уведомления Telegram"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE" android:exported="false">
+            <intent-filter><action android:name="android.service.notification.NotificationListenerService"/></intent-filter>
+        </service>
         <service android:name=".VoiceLaunchService" android:label="Даша — голосовой запуск"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE" android:exported="true">
             <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>

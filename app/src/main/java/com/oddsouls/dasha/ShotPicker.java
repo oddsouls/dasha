@@ -1,5 +1,6 @@
 package com.oddsouls.dasha;
 
+import android.graphics.Rect;
 import android.os.SystemClock;
 import android.view.accessibility.AccessibilityNodeInfo;
 import java.util.function.Predicate;
@@ -125,6 +126,42 @@ final class ShotPicker {
 
     boolean sent() { return step == 8; }
 
+    private boolean matchesAttachment(WindowUi ui, AccessibilityNodeInfo remove) {
+        if (remove == null) return false;
+        String removeLabel = WindowUi.text(remove.getContentDescription());
+        if (!VoicePolicy.attachment(removeLabel)) removeLabel = WindowUi.text(remove.getText());
+        if (("Remove " + filename).equals(removeLabel) || ("Удалить " + filename).equals(removeLabel)) return true;
+
+        // The current ChatGPT shows PDFs as an icon and a name without the extension.
+        boolean pdf = filename.toLowerCase(java.util.Locale.ROOT).endsWith(".pdf");
+        String base = pdf ? filename.substring(0, filename.length() - 4) : filename;
+        Rect bounds = new Rect();
+        remove.getBoundsInScreen(bounds);
+        if (bounds.isEmpty()) return false;
+        Rect card = new Rect();
+        for (AccessibilityNodeInfo node : ui.nodes) {
+            String description = WindowUi.text(node.getContentDescription());
+            if (!"android.widget.ImageView".contentEquals(WindowUi.text(node.getClassName()))
+                    || !("Attachment".equals(description) || "Вложение".equals(description))) continue;
+            node.getBoundsInScreen(card);
+            if (!card.contains(bounds.centerX(), bounds.centerY())) continue;
+            boolean stem = false, type = false;
+            for (AccessibilityNodeInfo label : ui.nodes) {
+                String text = WindowUi.text(label.getText());
+                boolean icon = "PDF".equalsIgnoreCase(WindowUi.text(label.getContentDescription()));
+                if (!filename.equals(text) && !base.equals(text) && !icon) continue;
+                label.getBoundsInScreen(bounds);
+                if (bounds.isEmpty() || !card.contains(bounds.centerX(), bounds.centerY())) continue;
+                if (filename.equals(text)) return true;
+                stem |= base.equals(text);
+                type |= icon;
+            }
+            return pdf && stem && type && (("Remove " + base).equals(removeLabel)
+                    || ("Удалить " + base).equals(removeLabel));
+        }
+        return false;
+    }
+
     String advance(WindowUi ui) {
         if (ui.blocked) return ui.blockReason;
         // Retry only navigation, never file selection or Send.
@@ -143,7 +180,7 @@ final class ShotPicker {
             if (step == 6) {
                 if (selected && ui.hasLabel(filename::equals))
                     press(ui, "/bt_finish", s -> "Done".equals(s) || "Готово".equals(s));
-                return "Не удалось подтвердить выбор одного файла.";
+                return "Для передачи нужно выделить ровно один файл и нажать «Готово».";
             }
             if (selected || ui.hasLabel(s -> s.matches(".*\\([1-9][0-9]*/[1-9][0-9]*\\)\\s*$")))
                 return "В окне уже выбраны файлы.";
@@ -191,11 +228,16 @@ final class ShotPicker {
         }
         if (ui.id != origin) return "ChatGPT открыл другое окно.";
         int files = 0;
-        for (AccessibilityNodeInfo n : ui.nodes)
+        AccessibilityNodeInfo remove = null;
+        for (AccessibilityNodeInfo n : ui.nodes) {
             if (VoicePolicy.attachment(WindowUi.text(n.getContentDescription()))
-                    || VoicePolicy.attachment(WindowUi.text(n.getText()))) files++;
+                    || VoicePolicy.attachment(WindowUi.text(n.getText()))) {
+                files++;
+                remove = n;
+            }
+        }
         boolean voice = ui.has(VoicePolicy::active) || ui.has(VoicePolicy::muted);
-        if (sent()) return files == 0 && voice ? null : "Отправка запрошена, подтверждения пока нет. Повтора не будет.";
+        if (sent()) return files == 0 && voice ? null : "Даша нажала «Отправить». Повторной отправки не будет.";
         if (ui.draft && !captionWritten || ui.generating) return "Поле ChatGPT занято.";
         if (step == 0) {
             if (!voice || files != 0) return "Не видно исходного голосового режима с пустым полем.";
@@ -205,10 +247,9 @@ final class ShotPicker {
         // Opening the keyboard replaces the microphone controls with the send button.
         if (files != 1 || !ui.hasLabel(s -> "toggle focus mode".equalsIgnoreCase(s)
                 || "Переключить режим фокусировки".equalsIgnoreCase(s)) && !voice)
-            return "Не удалось подтвердить одно вложение в исходном голосовом чате.";
-        if (existingFile && !ui.hasLabel(s -> filename.equals(s) || ("Remove " + filename).equals(s)
-                || ("Удалить " + filename).equals(s)))
-            return "ChatGPT не подтвердил точное имя вложения. Файл не отправлен.";
+            return "В голосовом чате нужно ровно одно вложение.";
+        if (existingFile && !matchesAttachment(ui, remove))
+            return "В поле ChatGPT отсутствует вложение с указанным именем.";
         AccessibilityNodeInfo editor = null;
         for (AccessibilityNodeInfo node : ui.nodes) {
             if (!node.isEditable()) continue;
@@ -227,9 +268,9 @@ final class ShotPicker {
             return "Подпись изменилась. Снимок не отправлен.";
         AccessibilityNodeInfo send = ui.button(ChargeExchange::sendLabel);
         if (!ui.valid(service, send)) return "Файл выбран. Жду доступную кнопку отправки.";
-        step++;
         if (!send.performAction(AccessibilityNodeInfo.ACTION_CLICK))
             throw new IllegalStateException("Send rejected");
-        return "Не удалось подтвердить отправку файла.";
+        step++;
+        return "Даша нажала «Отправить» в ChatGPT.";
     }
 }

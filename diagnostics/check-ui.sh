@@ -63,7 +63,7 @@ public class AccessibilityNodeInfo {
  public static String pkg="com.openai.chatgpt";
  public String resource;
  public String getViewIdResourceName(){return resource;}
- public String getClassName(){return desc==null && text!=null && text.startsWith("Тест")?"android.view.ViewGroup":"android.widget.TextView";}
+ public String getClassName(){if ("attachment_card".equals(resource))return "android.widget.ImageView";return desc==null && text!=null && text.startsWith("Тест")?"android.view.ViewGroup":"android.widget.TextView";}
  public String getPackageName(){return pkg;}
  public AccessibilityNodeInfo getParent(){return parent;}
  public int getWindowId(){return 3705;}
@@ -157,7 +157,22 @@ class Sim {
       var edit=add(root,"question",290);edit.editable=true;
       add(root,"voice",130).desc="Turn microphone on";
       var att=add(root,"attachment",200);att.desc="Remove";
-      if(file){p.advance(new WindowUi(root));assert send.clicks==0;add(root,"filename",210).text=name;}
+      if(file){
+        p.advance(new WindowUi(root));
+        assert send.clicks==0;
+        add(root,"old_pdf",50).text=name;
+        var card=add(root,"attachment_card",185);
+        card.desc="Attachment";
+        card.b=285;
+        String stem=name.substring(0,name.length()-4);
+        att.desc="Remove "+stem;
+        add(card,"filename",195).text=stem;
+        var icon=add(card,"document_type",190);
+        icon.desc="TXT";
+        p.advance(new WindowUi(root));
+        assert send.clicks==0;
+        icon.desc="PDF";
+      }
       for(int i=0;i<5;i++)p.advance(new WindowUi(root));
       assert send.clicks==1 && p.sent() && edit.writes==(file?0:1);
       root.children.remove(att);assert p.advance(new WindowUi(root))==null;

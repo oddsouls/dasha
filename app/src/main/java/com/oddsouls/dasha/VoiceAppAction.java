@@ -101,7 +101,7 @@ final class VoiceAppAction implements Runnable {
             AccessibilityNodeInfo root = service.getRootInActiveWindow();
             long now = SystemClock.elapsedRealtime();
             if (now >= deadline) {
-                finish(written ? "Ввод запрошен. Приложение не подтвердило текст."
+                finish(written ? "Поле ввода изменилось после вставки."
                         : observedWindow >= 0 ? "За 10 секунд не найдено доступное поле ввода. Откройте поле и повторите."
                         : foreground.timeout());
                 return;
@@ -181,7 +181,7 @@ final class VoiceAppAction implements Runnable {
         if (written) {
             boolean confirmed = text.equals(contents);
             finish(confirmed ? "Текст введён. Отправка не запрашивалась."
-                    : "Приложение не подтвердило введённый текст.", confirmed);
+                    : "В поле ввода отображается другой текст.", confirmed);
             return;
         }
         if (!contents.isEmpty() && !AppEditor.canReplace(ui, editor)) {
