@@ -24,6 +24,7 @@ public final class VoiceLaunchService extends AccessibilityService {
     private static VoiceLaunchService instance;
     private View pocketMask;
     private boolean voiceWasVisible;
+    private long nextTranscriptAttempt;
     private boolean external;
     private final Runnable externalTimeout = () -> {
         if (!external || instance != this) return;
@@ -301,6 +302,21 @@ public final class VoiceLaunchService extends AccessibilityService {
             voiceWasVisible = true;
             launchPending = false;
             launchStatus = "Голосовой режим подтверждён";
+            if (automatic && !busy && now >= nextTranscriptAttempt) {
+                AccessibilityNodeInfo focus = ui.button(label -> "toggle focus mode".equalsIgnoreCase(label)
+                        || "переключить режим фокусировки".equalsIgnoreCase(label));
+                if (focus != null) {
+                    android.graphics.Rect bounds = new android.graphics.Rect();
+                    focus.getBoundsInScreen(bounds);
+                    // Vivo shows a large central orb in focus mode and a small orb below the transcript.
+                    if (bounds.width() * 2 > ui.screen.width() && bounds.centerY() < ui.screen.height() * 2 / 3
+                            && ui.valid(this, focus)) {
+                        nextTranscriptAttempt = now + 2500;
+                        if (focus.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+                            return "Открываю расшифровку голосового разговора";
+                    }
+                }
+            }
             if (!unavailable && commands.resumeSetup(ui)) return "Отправляю инструкцию Даши";
             if (!automatic) {
                 lastCheck = "Ручной режим · " + commands.poll(ui, busy) + (muted ? " · микрофон выключен" : "");

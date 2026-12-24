@@ -31,6 +31,7 @@ final class VoiceApps {
         String name = request.trim();
         if (apps.containsKey(name)) return name;
         if ("Телеграм".equalsIgnoreCase(name) || "Телеграмм".equalsIgnoreCase(name)) name = "Telegram";
+        if ("Gemini".equalsIgnoreCase(name) && apps.containsKey(CompanionFlow.GEMINI)) return CompanionFlow.GEMINI;
         if ("Telegram".equalsIgnoreCase(name) && apps.containsKey("org.telegram.messenger"))
             return "org.telegram.messenger";
         String match = null;

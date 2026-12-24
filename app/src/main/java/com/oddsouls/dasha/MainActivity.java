@@ -50,7 +50,7 @@ public final class MainActivity extends Activity {
             }
             refresh();
         });
-        panel.text("Даша поддерживает голосовой ChatGPT и переключает приложения. Вернуть управление можно здесь или в уведомлении.");
+        panel.text("Даша читает ваши фразы в расшифровке. Скажите «Который час?», «Открой Telegram» или «Спроси у Gemini…». Перед вводом в Telegram и Gemini Даша заменяет черновик.");
         panel.text("В ручном режиме Даша читает команды, пока на экране открыт голосовой ChatGPT. Если выйти из чата, Даша не будет запускать его сама. Если одновременно темно и датчик приближения закрыт, Даша гасит или затемняет экран, поддерживает голосовой ChatGPT и выполняет команды. Достаньте телефон, чтобы вернуть управление. Голосовой разговор останется открытым. Пока работает контроль, Даша удерживает телефон от сна. Кнопка питания останавливает контроль.");
         panel.button("Системный помощник", this::showAssistantSettings);
         panel.button("Предложения инструментов", () -> startActivity(new Intent(this, ToolSuggestionsActivity.class)));
@@ -95,13 +95,13 @@ public final class MainActivity extends Activity {
     }
 
     private void addCommandWord(Panel panel) {
-        panel.text("Служебное слово для тихих команд").setTextSize(18);
+        panel.text("Обращение к Даше (по желанию)").setTextSize(18);
         android.widget.EditText field = new android.widget.EditText(this);
         field.setSingleLine();
         field.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         field.setHint(VoiceText.DEFAULT_WORD);
         field.setText(ResidentService.commandWord(this));
-        field.setContentDescription("Служебное слово Даши");
+        field.setContentDescription("Обращение к Даше");
         panel.addView(field);
         panel.button("Сохранить слово", () -> {
             String word = field.getText().toString().trim();
@@ -115,7 +115,7 @@ public final class MainActivity extends Activity {
             getSystemService(android.view.inputmethod.InputMethodManager.class)
                     .hideSoftInputFromWindow(field.getWindowToken(), 0);
             ResidentService.checkNow();
-            android.widget.Toast.makeText(this, "Слово сохранено. Даша обновит инструкцию в голосовом чате.",
+            android.widget.Toast.makeText(this, "Обращение сохранено. Можно говорить и без него.",
                     android.widget.Toast.LENGTH_SHORT).show();
         });
         panel.setFocusableInTouchMode(true);

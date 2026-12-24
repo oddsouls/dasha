@@ -19,7 +19,7 @@ final class VoiceAppAction implements Runnable {
     private final ForegroundCheck foreground;
     private final long deadline = SystemClock.elapsedRealtime() + 10_000;
     private int observedWindow = -1;
-    private boolean written;
+    private boolean written, clearing;
     private static VoiceAppAction pending;
 
     static void cancel() {
@@ -73,7 +73,9 @@ final class VoiceAppAction implements Runnable {
     }
 
     private boolean target(AccessibilityNodeInfo root) {
-        return root != null && pkg.equals(String.valueOf(root.getPackageName()));
+        if (root == null) return false;
+        if (CompanionFlow.GEMINI.equals(pkg)) return AppEditor.geminiWindow(new WindowUi(root));
+        return pkg.equals(String.valueOf(root.getPackageName()));
     }
 
     private void finish(String message) { finish(message, false); }
@@ -101,13 +103,18 @@ final class VoiceAppAction implements Runnable {
             }
             if (observedWindow < 0) {
                 // A launch splash may already carry the package while the app UI is absent.
-                if (target(root) && root.getChildCount() == 0 && root.getText() == null
+                boolean matched = target(root);
+                if (matched && root.getChildCount() == 0 && root.getText() == null
                         && root.getContentDescription() == null && !root.isEditable()) {
                     retry();
                     return;
                 }
-                if (!foreground.observe(root == null ? null : WindowUi.text(root.getPackageName()),
+                if (!foreground.observe(matched ? pkg : root == null ? null : WindowUi.text(root.getPackageName()),
                         root == null ? -1 : root.getWindowId(), root != null && root.isVisibleToUser())) {
+                    retry();
+                    return;
+                }
+                if (!matched) {
                     retry();
                     return;
                 }
@@ -156,7 +163,12 @@ final class VoiceAppAction implements Runnable {
             finish("Поле ввода изменилось.");
             return;
         }
-        String contents = WindowUi.contents(editor);
+        if ((CompanionFlow.TELEGRAM.equals(pkg) || CompanionFlow.GEMINI.equals(pkg))
+                && !AppEditor.messageField(ui, editor)) {
+            finish("Открыто другое поле. Откройте поле сообщения.");
+            return;
+        }
+        String contents = AppEditor.contents(ui, editor);
         if (written && contents.isEmpty()) {
             retry();
             return;
@@ -168,7 +180,13 @@ final class VoiceAppAction implements Runnable {
             return;
         }
         if (!contents.isEmpty()) {
-            finish("В поле уже есть текст. Даша оставила его без изменений.");
+            if (clearing) {
+                finish("Поле не подтвердило очистку. Новый текст не введён.");
+            } else if ((CompanionFlow.TELEGRAM.equals(pkg) || CompanionFlow.GEMINI.equals(pkg))
+                    && AppEditor.clear(service, ui, editor, contents)) {
+                clearing = true;
+                retry();
+            } else finish("В поле уже есть текст. Даша оставила его без изменений.");
             return;
         }
         Bundle arguments = new Bundle();

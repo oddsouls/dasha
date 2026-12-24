@@ -15,53 +15,55 @@ public class VoiceCommandTest {
         assertEquals(VoiceCommand.Tool.POWER, read("Сейчас посмотрю.\nPOWER").tool);
         assertNotNull(read("POWER 30").error);
         assertEquals(VoiceCommand.Tool.POWER, VoiceCommand.Tool.find("android.get_power_consumption"));
-        assertTrue(VoiceCommand.instructions("DASHA", ID).contains("DASHA POWER"));
+        assertFalse(VoiceCommand.instructions().contains("DASHA POWER"));
         assertEquals(VoiceCommand.LIST, read("TOOLS").method);
         assertEquals("Местное время 08:14.", read("TIME").localTime(
                 java.time.ZonedDateTime.parse("2026-12-24T08:14:00+04:00")));
         assertEquals("Результат Даши. 08:14", read("TIME").reply("08:14", true));
         assertTrue(read("TIME").reply("Ошибка", false).startsWith("Ошибка Даши."));
-        assertTrue(read("TOOLS").reply("",true).contains("TYPEIN"));
-        assertEquals(ID, VoiceText.setupId(VoiceCommand.instructions("DASHA", ID)));
-        assertNull(VoiceCommand.read(VoiceCommand.instructions("DASHA", ID), ID));
+        assertTrue(read("TOOLS").reply("",true).contains("ввод текста"));
+        assertFalse(VoiceCommand.instructions().contains(ID));
+        assertNull(VoiceCommand.read(VoiceCommand.instructions(), ID));
     }
 
-    @Test public void onlyConfiguredWordIsAccepted() {
-        assertTrue(VoiceText.validWord("Тишина"));
-        assertTrue(VoiceText.validWord("Dasha"));
-        assertFalse(VoiceText.validWord("two words"));
-        assertFalse(VoiceText.validWord(""));
-        assertFalse(VoiceText.validWord("Word\nOPEN"));
-        assertTrue(VoiceCommand.instructions("Тихо", ID).contains("Every line starting with Тихо"));
-        assertEquals(VoiceCommand.Tool.TIME, VoiceText.read("Тихо", "ТИХО TIME", ID).tool);
-        assertNull(VoiceText.read("Тихо", "DASHA TIME", ID));
-        assertNull(VoiceText.read("Тихо", "Тихонько TIME", ID));
-        assertNull(VoiceText.read("Тихо", "Вот Тихо TIME", ID));
-        assertNull(VoiceText.read("Тихо", "Тихо TIME\nSAVE текст", ID));
-        assertNull(VoiceText.read("Тихо", "Тихо SAVE текст", ID));
-        assertNull(VoiceText.read("Тихо", "Тихо OPEN Telegram D00000000", ID));
-        assertEquals("Telegram", VoiceText.read("Тихо", "Тихо OPEN Telegram D"+ID, ID).app);
-        assertTrue(VoiceCommand.Tool.SCREENSHOT.switchesApp());
-        assertTrue(VoiceCommand.Tool.SAVED.switchesApp());
-        assertFalse(VoiceCommand.Tool.TIME.switchesApp());
+    private VoiceCommand spoken(String s) { return VoiceText.read("Даша", s, ID); }
+
+    @Test public void userTranscriptRequiresNoServiceLine() {
+        assertEquals(VoiceCommand.Tool.TIME, spoken("Который час на телефоне?").tool);
+        assertEquals(VoiceCommand.Tool.TIME, spoken("Даша, сколько сейчас времени?").tool);
+        assertEquals(VoiceCommand.Tool.BATTERY, spoken("Какой сейчас заряд телефона?").tool);
+        assertEquals(VoiceCommand.Tool.POWER, spoken("Какая средняя мощность телефона за 15 секунд?").tool);
+        assertEquals(VoiceCommand.Tool.APPS, spoken("Покажи список приложений").tool);
+        assertEquals("Telegram", spoken("Открой Телеграмм.").app);
+        assertEquals("Gemini", spoken("Сделай снимок экрана Джемини").app);
+        assertEquals(VoiceCommand.Tool.SCREENSHOT, spoken("Сделай скриншот").tool);
+        assertEquals("Привет", spoken("Введи в Телеграм: Привет").text);
+        assertEquals("Тест Даши 40", spoken("Через Дашу отправь в Избранное Telegram ровно этот текст: Тест Даши 40").text);
+        assertEquals("Тест", spoken("Отправь в Избранное: Тест").text);
+        assertEquals(VoiceCommand.Tool.GEMINI, spoken("Спроси у Gemini: Сколько будет два плюс два?").tool);
+        assertEquals("новое действие", spoken("Предложи инструмент: новое действие").text);
+        assertNull(spoken("DASHA TIME"));
+        assertNull(spoken("Отправь Анне сообщение"));
+        assertNull(spoken("Не отправляй в Избранное Telegram: текст"));
+        assertNull(spoken("Он сказал: открой Telegram"));
+        assertNull(spoken("Отправь в Избранное: привет\nЧто дальше"));
     }
 
-    @Test public void repeatedReadingsNeedANewUserTurn() {
-        VoiceText.Scan scan = new VoiceText.Scan("DASHA", ID);
-        scan.observe("DASHA BATTERY", 6, 680, 3);
-        assertNull(scan.request(0));
+    @Test public void assistantRepliesAndOldUserTurnsAreIgnored() {
+        VoiceText.Scan scan = new VoiceText.Scan();
+        scan.observe("Открой Telegram", 6, 680, 3);
+        assertNull(scan.request("Даша", ID, 0));
         scan.observe("Заряд?", 64, 466, 2);
-        assertEquals(VoiceCommand.Tool.BATTERY, scan.request(0).tool);
+        assertEquals(VoiceCommand.Tool.BATTERY, scan.request("Даша", ID, 0).tool);
         long old = scan.question();
-        assertNull(scan.request(old));
-        scan.observe("Результат Даши. 40 %. " + VoiceText.LABEL + ID, 25, 800, 4);
-        assertNull(scan.request(old));
-        scan.observe("Заряд?", 64, 900, 2);
-        assertNull(scan.request(old));
-        scan.observe("DASHA BATTERY", 6, 1050, 5);
-        assertEquals(VoiceCommand.Tool.BATTERY, scan.request(old).tool);
-        scan.observe("DASHA OPEN Telegram D"+ID, 30, 1200, 6);
-        assertNull(scan.request(old));
+        assertNull(scan.request("Даша", ID, old));
+        scan.observe("Результат Даши. 40 %.", 25, 800, 4);
+        assertNull(scan.request("Даша", ID, old));
+        scan.observe("Спроси у Gemini: Привет", 25, 900, 5);
+        assertEquals(VoiceCommand.Tool.GEMINI, scan.request("Даша", ID, old).tool);
+        VoiceText.Scan stale = new VoiceText.Scan();
+        stale.observe("Отправь в Избранное: проба", 30, 1200, 6);
+        assertNull(stale.request("Даша", ID, 0));
     }
 
     @Test public void preservePayloadAndOptionalTarget() {
@@ -80,7 +82,7 @@ public class VoiceCommandTest {
         String broken = "{\"jsonrpc\":\"2.0\",\"id\":\"f593c99a\",\"method\":\"tools/call\",\"params\":{\"name\":\"android.get";
         assertTrue(VoiceCommand.unreadableRequest(broken, ID));
         assertFalse(VoiceCommand.unreadableRequest(broken, "aaaaaaaa"));
-        assertFalse(VoiceCommand.unreadableRequest(VoiceCommand.instructions("DASHA", ID), ID));
+        assertFalse(VoiceCommand.unreadableRequest(VoiceCommand.instructions(), ID));
     }
 
     @Test public void incompleteOrStaleCommandsCannotRun() {

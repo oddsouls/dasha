@@ -20,9 +20,9 @@ final class CompanionFlow implements Runnable {
     private final VoiceLaunchService service;
     private final Order order;
     private final boolean readOnly;
-    private final java.util.function.BiConsumer<String, Boolean> savedResult;
+    private final java.util.function.BiConsumer<String, Boolean> voiceResult;
     private final long deadline;
-    private boolean openedMenu;
+    private boolean openedMenu, backedOut, clearing;
     private final ChargeExchange exchange = new ChargeExchange();
     private boolean selected, clicked;
     private ReplyTracker tracker;
@@ -34,12 +34,12 @@ final class CompanionFlow implements Runnable {
     }
 
     private CompanionFlow(VoiceLaunchService service, Order order, boolean readOnly,
-                          java.util.function.BiConsumer<String, Boolean> savedResult) {
+                          java.util.function.BiConsumer<String, Boolean> voiceResult) {
         this.service = service;
         this.order = order;
         this.readOnly = readOnly;
-        this.savedResult = savedResult;
-        deadline = SystemClock.elapsedRealtime() + (savedResult == null ? 180_000 : 25_000);
+        this.voiceResult = voiceResult;
+        deadline = SystemClock.elapsedRealtime() + (voiceResult == null ? 180_000 : 25_000);
     }
 
     static boolean active() { return current != null; }
@@ -78,6 +78,19 @@ final class CompanionFlow implements Runnable {
         MAIN.postDelayed(current, 0);
     }
 
+    static void askGemini(VoiceLaunchService service, String message,
+                          java.util.function.BiConsumer<String, Boolean> result) {
+        Order order = new Order(false, "", message);
+        if (current != null || ChargeBridge.current != null || !order.valid()
+                || !VoiceLaunchService.open(service, GEMINI)) {
+            result.accept("Не удалось открыть Gemini.", false);
+            return;
+        }
+        status = "Открываю Gemini";
+        current = new CompanionFlow(service, order, false, result);
+        MAIN.postDelayed(current, 0);
+    }
+
     static void changed(CharSequence pkg) {
         if (current == null || pkg == null) return;
         if (!TELEGRAM.contentEquals(pkg) && !GEMINI.contentEquals(pkg)
@@ -97,10 +110,10 @@ final class CompanionFlow implements Runnable {
 
     private void end(String reason, boolean success) {
         cancel(reason);
-        if (savedResult == null) {
+        if (voiceResult == null) {
             Toast.makeText(service, reason, Toast.LENGTH_LONG).show();
         } else {
-            savedResult.accept(reason, success);
+            voiceResult.accept(reason, success);
         }
     }
 
@@ -112,7 +125,9 @@ final class CompanionFlow implements Runnable {
         }
         long now = SystemClock.elapsedRealtime();
         if (now >= deadline) {
-            if (savedResult != null)
+            if (voiceResult != null && !order.telegram)
+                end(clicked ? "Gemini не показал ответ за 25 секунд. Повторно не отправляю." : "Не удалось ввести вопрос в Gemini.");
+            else if (voiceResult != null)
                 end(clicked ? "Telegram принял нажатие «Отправить». Появление записи не подтверждено."
                         : "Не удалось открыть «Избранное» через меню Telegram и отправить текст.");
             else end(clicked ? "Новый ответ за три минуты не найден. Повтора отправки не будет."
@@ -134,14 +149,24 @@ final class CompanionFlow implements Runnable {
 
     private void selectSaved(WindowUi ui, CompanionPage page) {
         if (selected) return;
-        boolean menu = page.editor == null
+        boolean menu = (page.editor == null || !AppEditor.messageField(ui, page.editor))
                 && ui.hasLabel(s -> "New group".equalsIgnoreCase(s) || "Создать группу".equalsIgnoreCase(s))
                 && ui.hasLabel(s -> "Contacts".equalsIgnoreCase(s) || "Контакты".equalsIgnoreCase(s));
         if (menu && !page.ambiguous && page.row != null && ui.valid(service, page.row)) {
             selected = page.row.performAction(AccessibilityNodeInfo.ACTION_CLICK);
             return;
         }
-        if (openedMenu || page.editor != null) return;
+        if (openedMenu) return;
+        if (page.editor != null && AppEditor.messageField(ui, page.editor)) {
+            if (!backedOut) {
+                AccessibilityNodeInfo back = ui.button(s -> "Go back".equalsIgnoreCase(s)
+                        || "Назад".equalsIgnoreCase(s) || "Back".equalsIgnoreCase(s));
+                if (ui.valid(service, back)) backedOut = back.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+            }
+            return;
+        }
+        if (!ui.hasLabel(s -> "Chats".equalsIgnoreCase(s) || "Чаты".equalsIgnoreCase(s)
+                || "Telegram".equalsIgnoreCase(s)) && page.editor != null) return;
         AccessibilityNodeInfo button = ui.button(s -> "Open navigation menu".equalsIgnoreCase(s)
                 || "Open menu".equalsIgnoreCase(s) || "Открыть меню".equalsIgnoreCase(s)
                 || "Menu".equalsIgnoreCase(s) || "Меню".equalsIgnoreCase(s)
@@ -157,7 +182,8 @@ final class CompanionFlow implements Runnable {
             end("Другое или защищённое окно. Поручение остановлено.");
             return;
         }
-        CompanionPage page = savedResult == null ? new CompanionPage(ui, order, window >= 0 && exchange.pending())
+        if (!order.telegram && voiceResult != null && !AppEditor.geminiWindow(ui)) return;
+        CompanionPage page = voiceResult == null || !order.telegram ? new CompanionPage(ui, order, window >= 0 && exchange.pending())
                 : new CompanionPage(ui, order, window >= 0 && exchange.pending(), true, selected);
         if (!page.destination) {
             if (window >= 0) {
@@ -165,7 +191,7 @@ final class CompanionFlow implements Runnable {
                     end("Не удалось подтвердить чат. Проверьте его вручную.");
                 return;
             }
-            if (savedResult != null) {
+            if (voiceResult != null && order.telegram) {
                 selectSaved(ui, page);
                 return;
             }
@@ -183,9 +209,10 @@ final class CompanionFlow implements Runnable {
             pkg = ui.pkg;
             tracker = new ReplyTracker(readOnly ? "" : page.response, readOnly ? "" : order.message);
         }
-        if (savedResult != null && clicked) {
+        if (voiceResult != null && order.telegram && clicked) {
             if (page.editor != null && WindowUi.contents(page.editor).isEmpty()
-                    && ui.has(label -> label.equals(order.message) || label.startsWith(order.message + "\n")))
+                    && ui.hasLabel(label -> label.equals(order.message) || label.startsWith(order.message + "\n")
+                            || label.startsWith(order.message + ",")))
                 end("Текст появился в «Избранном» Telegram.", true);
             return;
         }
@@ -193,6 +220,10 @@ final class CompanionFlow implements Runnable {
             String result = tracker.observe(page.response, ui.generating, now);
             if (result == null) {
                 status = "Жду видимый ответ. Оставьте чат открытым.";
+                return;
+            }
+            if (voiceResult != null) {
+                end("Ответ Gemini. " + result, true);
                 return;
             }
             reply = result;
@@ -208,12 +239,22 @@ final class CompanionFlow implements Runnable {
             status = "Коснитесь поля сообщения.";
             return;
         }
+        String existing = AppEditor.contents(ui, editor);
+        if (voiceResult != null && !exchange.pending() && !existing.isEmpty()) {
+            if (clearing || !page.stillSelected(service) || !AppEditor.clear(service, ui, editor, existing)) {
+                end("Не удалось подтвердить очистку черновика. Отправки не было.");
+                return;
+            }
+            clearing = true;
+            status = "Проверяю очистку черновика";
+            return;
+        }
         AccessibilityNodeInfo send = ui.button(ChargeExchange::sendLabel);
         ChargeExchange.Step step = exchange.next(ui.id, now, false, false, true,
-                WindowUi.contents(editor), order.message, send != null);
+                existing, order.message, send != null);
         switch (step) {
             case WRITE:
-                if (!page.stillSelected(service) || !ui.valid(service, editor) || !WindowUi.contents(editor).isEmpty()) {
+                if (!page.stillSelected(service) || !ui.valid(service, editor) || !AppEditor.contents(ui, editor).isEmpty()) {
                     end("Ввод отменён. Проверьте поле сообщения.");
                     return;
                 }

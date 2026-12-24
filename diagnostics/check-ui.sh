@@ -220,5 +220,5 @@ class Sim {
  }
 }
 EOF
-javac -encoding UTF-8 -d . $(find android androidx -name '*.java') Sim.java "$src"/{ChargeMarker,ChargeSession,ChargeExchange,ChargeTreeReader,Order,ReplyTracker,CompanionFlow,CompanionPage,WindowUi,VoicePolicy}.java
+javac -encoding UTF-8 -d . $(find android androidx -name '*.java') Sim.java "$src"/{AppEditor,ChargeMarker,ChargeSession,ChargeExchange,ChargeTreeReader,Order,ReplyTracker,CompanionFlow,CompanionPage,WindowUi,VoicePolicy}.java
 java -ea -cp . com.oddsouls.dasha.Sim

@@ -36,8 +36,8 @@ final class VoiceCommands {
         }
     }
 
-    private String setup(String token) {
-        return VoiceCommand.instructions(word, token) + " For this setup only, say exactly this in Russian and wait: " + VoiceCommand.GREETING;
+    private String setup() {
+        return VoiceCommand.instructions() + " For this setup only, say exactly this in Russian and wait: " + VoiceCommand.GREETING;
     }
 
     boolean resumeSetup(WindowUi ui) {
@@ -49,11 +49,10 @@ final class VoiceCommands {
         for (AccessibilityNodeInfo node : ui.nodes) {
             if (!node.isEditable() || !node.isEnabled()) continue;
             String value = WindowUi.contents(node);
-            String candidate = VoiceText.setupId(value);
-            if (candidate == null || !setup(candidate).equals(value)) continue;
+            if (!setup().equals(value)) continue;
             if (draft != null) return false;
             draft = value;
-            token = candidate;
+            token = UUID.randomUUID().toString().substring(0, 8);
         }
         if (draft == null || !ui.belongs(service.getRootInActiveWindow())) return false;
         String recognizedId = token;
@@ -76,23 +75,27 @@ final class VoiceCommands {
         retryAt = 0;
     }
 
-    private static VoiceText.Scan scanCommands(WindowUi ui, String word, String id) {
-        VoiceText.Scan scan = new VoiceText.Scan(word, id);
+    private static VoiceText.Scan scanCommands(WindowUi ui) {
+        VoiceText.Scan scan = new VoiceText.Scan();
         android.graphics.Rect bounds = new android.graphics.Rect();
         android.graphics.Rect screen = ui.screen;
         int width = screen.right - screen.left;
         if (width <= 0) return scan;
         for (AccessibilityNodeInfo node : ui.nodes) {
-            if (node.isEditable() || node.isPassword()) continue;
+            if (node.isEditable() || node.isClickable() || node.isPassword()
+                    || !"android.widget.TextView".contentEquals(WindowUi.text(node.getClassName()))) continue;
             CharSequence value = node.getText();
-            if ((value == null || value.length() == 0) && !node.isClickable()) value = node.getContentDescription();
             if (value == null || value.length() == 0) continue;
             node.getBoundsInScreen(bounds);
             if (bounds.isEmpty() || bounds.bottom <= screen.top || bounds.top >= screen.bottom) continue;
             int left = (bounds.left - screen.left) * 100 / width;
-            // Right-aligned text bubbles are user turns. Toolbar descriptions are not.
-            if (left >= 18 && (node.getText() == null || node.isClickable())) continue;
-            scan.observe(value.toString(), left, bounds.top, node.hashCode());
+            if (left < 18) continue;
+            AccessibilityNodeInfo bubble = node.getParent();
+            if (!ui.belongs(bubble) || !bubble.isLongClickable() || !bubble.isClickable()
+                    || bubble.isEditable() || !bubble.isVisibleToUser()) continue;
+            bubble.getBoundsInScreen(bounds);
+            if (bounds.left - screen.left < width / 6 || bounds.right - screen.left < width * 4 / 5) continue;
+            scan.observe(value.toString(), left, bounds.top, bubble.hashCode());
         }
         return scan;
     }
@@ -123,11 +126,11 @@ final class VoiceCommands {
             retryAt = now + 30_000;
             String message;
             if (result == null) {
-                previousQuestion = scanCommands(ui, word, nextId).question();
-                message = setup(nextId);
+                previousQuestion = scanCommands(ui).question();
+                message = setup();
             } else {
-                message = result + "\n\n" + (refreshInstructions ? VoiceCommand.instructions(word, nextId)
-                        : VoiceCommand.signals(word, nextId));
+                message = result + "\n\n" + (refreshInstructions ? VoiceCommand.instructions()
+                        : VoiceCommand.SPEECH_RULE);
             }
             ChargeBridge.voiceReply(service, ui.id, message, delivered -> {
                 if (delivered) {
@@ -139,8 +142,9 @@ final class VoiceCommands {
             return "Голос включён · связываю Дашу с чатом";
         }
         ResidentService.commandsScanned();
-        VoiceText.Scan scan = scanCommands(ui, word, id);
-        VoiceCommand command = scan.request(previousQuestion);
+        VoiceText.Scan scan = scanCommands(ui);
+        VoiceCommand command = scan.request(word, id, previousQuestion);
+        if (scan.question() != 0 && command == null) previousQuestion = scan.question();
         if (command != null && ui.belongs(service.getRootInActiveWindow())) {
             previousQuestion = scan.question();
             id = null;
@@ -193,6 +197,14 @@ final class VoiceCommands {
                 complete(command, stored ? "Предложения сохранены в меню Даши."
                         : "Список переполнен или недоступен. Предложения не сохранены.", stored);
                 break;
+            case GEMINI:
+                running = true;
+                service.beginExternal();
+                CompanionFlow.askGemini(service, command.text, (report, success) -> {
+                    service.returnToChat(CompanionFlow.GEMINI);
+                    complete(command, report, success);
+                });
+                break;
             case SAVED:
                 running = true;
                 service.beginExternal();
@@ -214,7 +226,7 @@ final class VoiceCommands {
                 }
                 String pkg = command.app == null ? rememberedPackage : VoiceApps.resolve(service, command.app);
                 if (pkg == null) {
-                    complete(command, "Выбор приложения. Не найдено единственное совпадение. Запросите android.list_apps и уточните пакет.", false);
+                    complete(command, "Выбор приложения. Не найдено единственное совпадение. Уточните название по списку приложений.", false);
                     break;
                 }
                 service.beginExternal();

@@ -26,7 +26,7 @@ final class ReplyTracker {
     static boolean geminiLabel(String value) {
         String s = value.toLowerCase(Locale.ROOT);
         return s.startsWith("ask gemini") || s.startsWith("enter a prompt")
-                || s.startsWith("спросите gemini") || s.startsWith("напишите gemini")
+                || s.startsWith("спросите gemini") || s.startsWith("спросить gemini") || s.startsWith("напишите gemini")
                 || s.startsWith("введите запрос") || s.startsWith("попросите gemini");
     }
 
@@ -38,7 +38,7 @@ final class ReplyTracker {
 
     static boolean geminiResponse(String id, String label) {
         String s = id.toLowerCase(Locale.ROOT);
-        return s.contains("response_text") || s.contains("model_response") || s.contains("answer_text")
+        return s.endsWith("/assistant_robin_text") || s.contains("response_text") || s.contains("model_response") || s.contains("answer_text")
                 || s.contains("response_content") || label.startsWith("Gemini said")
                 || label.startsWith("Ответ Gemini") || label.startsWith("Gemini ответил");
     }

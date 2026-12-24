@@ -1,85 +1,105 @@
 package com.oddsouls.dasha;
 
 import java.util.Locale;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** Only an assistant line starting with the configured word is a request. */
+/** Local grammar for a user's voice transcript. Never parse an assistant reply. */
 final class VoiceText {
-    static final String DEFAULT_WORD = "DASHA";
-    static final String LABEL = "Action suffix D";
+    static final String DEFAULT_WORD = "Даша";
     private static final Pattern WORD = Pattern.compile("[a-zA-Zа-яА-ЯёЁ]{2,24}");
+    private static final String TG = "(?:telegram|телеграмм?)(?:е|а)?";
+    private static final String GEM = "(?:gemini|джемини|джиминай|джеминай|гемини)";
+    private static final int FLAGS = Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE;
+    private static final Pattern SAVE = Pattern.compile(
+            "^(?:отправь|запиши|сохрани|пошли) (?:сообщение )?(?:в " + TG + " )?в [«\"]?избранное[»\"]?"
+            + "(?: (?:в )?" + TG + ")?(?: (?:ровно )?(?:этот )?(?:текст|сообщение))?[:,]? +(.+)$", FLAGS);
+    private static final Pattern GEMINI = Pattern.compile(
+            "^(?:спроси (?:у )?|отправь (?:в )?|напиши в )" + GEM + "[:,]? +(.+)$", FLAGS);
+    private static final Pattern TYPE = Pattern.compile(
+            "^(?:введи|напечатай|впиши)(?: в (" + TG + "|" + GEM + "))?(?: текст)?[:,]? +(.+)$", FLAGS);
+    private static final Pattern OPEN = Pattern.compile("^(?:открой|запусти) (?:приложение )?(.{1,160})$", FLAGS);
+    private static final Pattern SHOT = Pattern.compile(
+            "^(?:сделай|покажи|пришли|передай|дай) (?:скриншот|скрин|снимок)(?: экрана)?(?: (?:приложения |в )?(.{1,160}))?$", FLAGS);
 
-    static boolean validWord(String word) {
-        return word != null && WORD.matcher(word).matches();
+    static boolean validWord(String word) { return word != null && WORD.matcher(word).matches(); }
+
+    private static String target(String s) {
+        if (s == null) return null;
+        if (s.matches("(?iu)" + TG)) return "Telegram";
+        if (s.matches("(?iu)" + GEM)) return "Gemini";
+        return s;
     }
 
-    static String setupId(String draft) {
-        int start = draft.indexOf(LABEL);
-        if (start < 0) return null;
-        start += LABEL.length();
-        if (start + 8 > draft.length()) return null;
-        String token = draft.substring(start, start + 8);
-        return token.matches("[0-9a-f]{8}") ? token : null;
+    private static String payload(String raw) {
+        String value = raw.trim();
+        if (value.startsWith("«") && value.endsWith("»") || value.startsWith("\"") && value.endsWith("\"") && value.length() >= 2)
+            value = value.substring(1, value.length() - 1).trim();
+        return value;
     }
 
     static VoiceCommand read(String word, String text, String id) {
-        if (text == null || text.length() > 19_000 || id == null) return null;
-        String line = text.trim();
-        if (line.length() <= word.length() || !line.regionMatches(true, 0, word, 0, word.length())
-                || !Character.isWhitespace(line.charAt(word.length()))) return null;
-        String body = line.substring(word.length()).trim();
-        if (body.contains("\n") || body.contains("\r")) return null;
-        String name = body.toUpperCase(Locale.ROOT);
-        if (name.endsWith(".")) name = name.substring(0, name.length() - 1);
-        switch (name) {
-            case "TIME": case "BATTERY": case "POWER": case "TOOLS":
-                return VoiceCommand.read(name + " D" + id, id);
-            default: return VoiceCommand.read(body, id);
-        }
+        if (text == null || text.length() > 3200 || text.contains("\n") || text.contains("\r")) return null;
+        String line = text.trim().replaceFirst("(?iu)^(?:" + Pattern.quote(word)
+                + "|даша|через дашу|попроси дашу|чат[ -]?джи[ -]?пи[ -]?ти|chatgpt)[,:!]?\\s+", "")
+                .replaceFirst("(?iu)^пожалуйста,?\\s+", "");
+        Matcher m = SAVE.matcher(line);
+        if (m.matches()) return VoiceCommand.local(id, VoiceCommand.Tool.SAVED, null, payload(m.group(1)));
+        m = GEMINI.matcher(line);
+        if (m.matches()) return VoiceCommand.local(id, VoiceCommand.Tool.GEMINI, null, payload(m.group(1)));
+        m = TYPE.matcher(line);
+        if (m.matches()) return VoiceCommand.local(id, VoiceCommand.Tool.TYPE, target(m.group(1)), payload(m.group(2)));
+        if (line.matches("(?iu)^предложи инструмент[:,]? .+"))
+            return VoiceCommand.local(id, VoiceCommand.Tool.SUGGEST, null, line.replaceFirst("(?iu)^предложи инструмент[:,]? +", ""));
+        line = line.replaceFirst("[?!.…]+$", "").trim().replaceFirst("(?iu),? пожалуйста$", "");
+        m = OPEN.matcher(line);
+        if (m.matches()) return VoiceCommand.local(id, VoiceCommand.Tool.OPEN, target(m.group(1)), null);
+        m = SHOT.matcher(line);
+        if (m.matches()) return VoiceCommand.local(id, VoiceCommand.Tool.SCREENSHOT, target(m.group(1)), null);
+        String q = line.toLowerCase(Locale.ROOT).replace('ё', 'е').replaceAll("\\s+", " ")
+                .replaceFirst("^(?:скажи|проверь|узнай|покажи|подскажи|измерь|назови|запроси)(?: мне)?[, ]+", "")
+                .replaceFirst("^(?:еще раз|снова|повторно) ", "");
+        VoiceCommand.Tool tool;
+        if (q.matches("(?:который (?:сейчас )?час|сколько (?:сейчас )?времени|какое (?:сейчас )?время|время)(?: (?:на телефоне|сейчас|в телефоне))?"))
+            tool = VoiceCommand.Tool.TIME;
+        else if (q.matches("(?:а )?(?:(?:какой|каков|сколько|сколько процентов) )?(?:сейчас )?(?:уровень |процент )?(?:заряд[а]?|батарея)(?: (?:телефона|на телефоне|аккумулятора|батареи|батарейки|осталось|сейчас|в процентах|у телефона))*"))
+            tool = VoiceCommand.Tool.BATTERY;
+        else if (q.matches("(?:(?:какая|какое) )?(?:сейчас )?(?:(?:средняя|текущая|среднее|текущее) )?(?:мощность|энергопотребление|потребление(?: электроэнергии)?)(?: (?:телефона|на телефоне|за (?:15|пятнадцать) секунд|сейчас))*"))
+            tool = VoiceCommand.Tool.POWER;
+        else if (q.matches("(?:список (?:установленных )?приложений|какие приложения установлены(?: на телефоне)?)"))
+            tool = VoiceCommand.Tool.APPS;
+        else if (q.matches("список команд(?: даши)?|что умеет даша")) return VoiceCommand.read("TOOLS D" + id, id);
+        else return null;
+        return VoiceCommand.local(id, tool, null, null);
     }
 
-    /** Track the newest user bubble and assistant command, regardless of traversal order. */
     static final class Scan {
-        private final String word, id;
-        private int questionY = Integer.MIN_VALUE, commandY = Integer.MIN_VALUE;
-        private int boundaryY = Integer.MIN_VALUE;
-        private long question;
-        private boolean conflict;
-        private VoiceCommand found;
-        private boolean simple;
+        private int bottom = Integer.MIN_VALUE;
+        private String phrase;
+        private long identity;
+        private boolean ambiguous;
+        private int receiptY = Integer.MIN_VALUE;
 
-        Scan(String word, String id) { this.word = word; this.id = id; }
-
-        void observe(String text, int leftPercent, int top, int nodeId) {
-            if (text == null || text.isEmpty()) return;
-            if (leftPercent >= 18) {
-                if (text.contains(LABEL + id)) boundaryY = Math.max(boundaryY, top);
-                if (top > questionY) {
-                    questionY = top;
-                    question = text.startsWith("Результат Даши.") || text.startsWith("Ошибка Даши.")
-                            || text.startsWith("Dasha phone bridge.") || text.contains(LABEL)
-                            ? 0 : ((long) nodeId << 32) ^ (text.hashCode() & 0xffffffffL);
-                }
-                return;
-            }
-            VoiceCommand command = read(word, text, id);
-            if (command == null || top < commandY) return;
-            if (top == commandY && found != null && !found.same(command)) conflict = true;
-            if (top > commandY) conflict = false;
-            commandY = top;
-            simple = !text.toLowerCase(Locale.ROOT).contains(id);
-            found = command;
+        void observe(String text, int leftPercent, int y, int nodeId) {
+            if (leftPercent < 18 || text == null || text.isEmpty()) return;
+            if (text.startsWith("Dasha phone bridge.") || text.startsWith("Результат Даши.")
+                    || text.startsWith("Ошибка Даши.") || text.startsWith(VoiceCommand.SPEECH_RULE))
+                receiptY = Math.max(receiptY, y);
+            if (y < bottom) return;
+            if (y == bottom && !text.equals(phrase)) { ambiguous = true; return; }
+            bottom = y;
+            ambiguous = false;
+            phrase = text;
+            identity = ((long) nodeId << 32) ^ (text.hashCode() & 0xffffffffL);
         }
 
-        long question() { return question; }
-
-        VoiceCommand request(long previous) {
-            if (found == null || conflict || commandY <= questionY) return null;
-            // Reusable readings require a fresh visible user turn. Never replay a bubble
-            // just because a result was submitted while the old request was still visible.
-            if (simple && (question == 0 || (question == previous && boundaryY == Integer.MIN_VALUE)))
+        long question() { return identity; }
+        VoiceCommand request(String word, String id, long previous) {
+            if (ambiguous || identity == 0 || bottom <= receiptY || identity == previous) return null;
+            VoiceCommand command = read(word, phrase, id);
+            if (command != null && command.tool != null && command.tool.switchesApp() && receiptY == Integer.MIN_VALUE)
                 return null;
-            return found;
+            return command;
         }
     }
 }
