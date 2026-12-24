@@ -66,8 +66,7 @@ final class VoiceCommands {
     }
 
     private String setup() {
-        return VoiceCommand.instructions(personality)
-                + " On connection, use only the greeting requested in the current style, if any. Otherwise wait silently.";
+        return VoiceCommand.instructions(personality);
     }
 
     boolean resumeSetup(WindowUi ui) {
