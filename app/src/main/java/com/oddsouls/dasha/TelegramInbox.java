@@ -1,6 +1,7 @@
 package com.oddsouls.dasha;
 
 import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.AccessibilityServiceInfo;
 import android.graphics.Rect;
 import android.os.SystemClock;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -25,7 +26,7 @@ final class TelegramInbox implements Runnable {
     private final List<TelegramUnread> previews = new ArrayList<>();
     private final List<ReadTarget> readTargets = new ArrayList<>();
     private final Set<AccessibilityNodeInfo> inspected = new HashSet<>();
-    private final long deadline = SystemClock.elapsedRealtime() + 10500;
+    private final long deadline = SystemClock.elapsedRealtime() + 12000;
     private final boolean notificationAccess;
     private final ArrayDeque<ReadTarget> markQueue;
     private Phase phase = Phase.LIST;
@@ -33,7 +34,9 @@ final class TelegramInbox implements Runnable {
     private ReadTarget target;
     private long phaseDeadline, nextBack;
     private int window = -1, backPresses;
-    private boolean unreadBadge, unreadFound, someHidden;
+    private boolean unreadBadge, unreadFound, someHidden, waitingForText;
+    private String previewDiagnostic;
+    private boolean addedViewFlag;
 
     private static final class ReadTarget {
         final AccessibilityNodeInfo row;
@@ -79,7 +82,8 @@ final class TelegramInbox implements Runnable {
             return;
         }
         current = new TelegramInbox(service, result, afterDelivery, snapshot != null, null);
-        service.beginExternal(12000);
+        current.includePreviewViews();
+        service.beginExternal(13500);
         changed();
     }
 
@@ -100,9 +104,38 @@ final class TelegramInbox implements Runnable {
         ChargeBridge.MAIN.post(current);
     }
 
+    private void includePreviewViews() {
+        AccessibilityServiceInfo info = service.getServiceInfo();
+        if (info == null) return;
+        int flag = AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS;
+        if ((info.flags & flag) != 0) return;
+        info.flags |= flag;
+        try {
+            service.setServiceInfo(info);
+            addedViewFlag = true;
+        } catch (RuntimeException unavailable) {
+            ErrorLog.write(service, "Android оставил обычный режим чтения предпросмотра Telegram.");
+        }
+    }
+
     static void cancel() {
-        if (current != null) ChargeBridge.MAIN.removeCallbacks(current);
+        TelegramInbox task = current;
+        if (task == null) return;
         current = null;
+        ChargeBridge.MAIN.removeCallbacks(task);
+        task.restoreViewFlag();
+    }
+
+    private void restoreViewFlag() {
+        if (!addedViewFlag) return;
+        AccessibilityServiceInfo info = service.getServiceInfo();
+        if (info == null) return;
+        info.flags &= ~AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS;
+        try {
+            service.setServiceInfo(info);
+        } catch (RuntimeException unavailable) {
+            ErrorLog.write(service, "Android прервал восстановление режима Accessibility после Telegram.");
+        }
     }
 
     private void finish(String message, boolean success) {
@@ -229,7 +262,9 @@ final class TelegramInbox implements Runnable {
         if (!n.performAction(action.getId())) return false;
         row = n;
         phase = Phase.PREVIEW;
-        phaseDeadline = now + 1250;
+        phaseDeadline = now + 1300;
+        waitingForText = false;
+        previewDiagnostic = null;
         return true;
     }
 
@@ -260,8 +295,20 @@ final class TelegramInbox implements Runnable {
         }
         if (TelegramPreview.unread(ui)) {
             unreadFound = true;
-            TelegramPreview preview = TelegramPreview.read(ui);
+            if (!waitingForText) {
+                waitingForText = true;
+                phaseDeadline = now + 2300;
+            }
+            String windowTitle = "";
+            for (android.view.accessibility.AccessibilityWindowInfo window : service.getWindows()) {
+                if (window.getId() == ui.id) {
+                    windowTitle = WindowUi.text(window.getTitle()).trim();
+                    break;
+                }
+            }
+            TelegramPreview preview = TelegramPreview.read(ui, windowTitle, reason -> previewDiagnostic = reason);
             if (preview == null && now < phaseDeadline) return;
+            if (preview == null && previewDiagnostic != null) ErrorLog.write(service, "Telegram. " + previewDiagnostic);
             if (markQueue != null) {
                 if (target != null && target.preview.sameCompletePreview(preview) && TelegramPreview.mark(service, ui)) {
                     // Telegram closes this preview itself after marking the chat.

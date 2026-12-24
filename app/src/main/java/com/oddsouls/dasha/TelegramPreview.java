@@ -4,7 +4,10 @@ import android.graphics.Rect;
 import android.view.accessibility.AccessibilityNodeInfo;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.function.Consumer;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -12,7 +15,7 @@ import java.util.regex.Pattern;
 /** Only the transient Telegram chat preview, outside the actual conversation. */
 final class TelegramPreview {
     private static final Pattern DELIVERY = Pattern.compile(
-            "(?iu)[\\s,]+(received|sent|получено|отправлено|принято)\\s+(?:(?:today at|yesterday at|at|"
+            "(?iuU)[\\s,]+(received|sent|получено|отправлено|принято)\\s+(?:(?:today at|yesterday at|at|"
             + "сегодня в|вчера в|в)\\s+)?\\d{1,2}:\\d{2}(?:\\s*[ap]m)?");
     final List<TelegramUnread> messages = new ArrayList<>();
     final List<String> rows = new ArrayList<>();
@@ -107,9 +110,21 @@ final class TelegramPreview {
         return result;
     }
 
-    static TelegramPreview read(WindowUi ui) {
+    private static TelegramPreview missing(Consumer<String> diagnostic, String reason) {
+        diagnostic.accept(reason);
+        return null;
+    }
+
+    static TelegramPreview read(WindowUi ui, String windowTitle, Consumer<String> diagnostic) {
         AccessibilityNodeInfo menu = menuLabel(ui);
-        if (menu == null || !unread(ui)) return null;
+        if (menu == null || !unread(ui)) return missing(diagnostic, "В предпросмотре нет одного пункта «Пометить прочитанным».");
+        AccessibilityNodeInfo marker = null;
+        for (AccessibilityNodeInfo node : ui.nodes) {
+            if (label(node, s -> s.matches("(?iu)unread messages|непрочитанные сообщения"))) {
+                marker = node;
+                break;
+            }
+        }
         Rect bounds = new Rect();
         menu.getBoundsInScreen(bounds);
         int menuTop = bounds.top;
@@ -118,13 +133,15 @@ final class TelegramPreview {
         for (AccessibilityNodeInfo n : ui.nodes) {
             if (!WindowUi.text(n.getClassName()).endsWith("RecyclerView")) continue;
             n.getBoundsInScreen(bounds);
-            if (bounds.left <= ui.screen.left || bounds.right >= ui.screen.right
-                    || bounds.width() < ui.screen.width() / 2 || bounds.bottom > menuTop) continue;
-            if (list != null) return null;
+            if (bounds.width() < ui.screen.width() / 2 || bounds.bottom > menuTop) continue;
+            boolean markerInside = marker != null && below(marker, n);
+            if (!markerInside && (bounds.left <= ui.screen.left || bounds.right >= ui.screen.right)) continue;
+            if (list != null && !markerInside && (marker != null && below(marker, list)
+                    || bounds.height() >= listBounds.height())) continue;
             list = n;
             n.getBoundsInScreen(listBounds);
         }
-        if (list == null) return null;
+        if (list == null) return missing(diagnostic, "Android не показал область сообщений предпросмотра.");
 
         String title = "", subtitle = "";
         AccessibilityNodeInfo header = null;
@@ -133,14 +150,12 @@ final class TelegramPreview {
             n.getBoundsInScreen(bounds);
             if (listBounds.contains(bounds.centerX(), bounds.centerY())
                     && bounds.centerY() < listBounds.top + listBounds.height() / 3) {
-                if (header != null) return null;
-                header = n.getParent();
+                if (header == null) header = n.getParent();
             }
         }
-        if (header == null) return null;
         int titleTop = Integer.MAX_VALUE;
         for (AccessibilityNodeInfo n : ui.nodes) {
-            if (!"android.widget.TextView".contentEquals(WindowUi.text(n.getClassName()))
+            if (header == null || !WindowUi.text(n.getClassName()).endsWith("TextView")
                     || !below(n, header) || n.getText() == null) continue;
             n.getBoundsInScreen(bounds);
             if (bounds.top < titleTop) {
@@ -149,24 +164,42 @@ final class TelegramPreview {
                 titleTop = bounds.top;
             } else subtitle = n.getText().toString().trim();
         }
-        if (title.isEmpty()) return null;
+        if (title.isEmpty() && !windowTitle.isEmpty() && !windowTitle.matches("(?iu)telegram|телеграм|unknown")) {
+            for (AccessibilityNodeInfo n : ui.nodes) {
+                if (!windowTitle.equals(WindowUi.text(n.getText()).trim())) continue;
+                n.getBoundsInScreen(bounds);
+                if (listBounds.contains(bounds.centerX(), bounds.centerY())
+                        && bounds.centerY() < listBounds.top + listBounds.height() / 4) {
+                    title = windowTitle;
+                    break;
+                }
+            }
+        }
+        if (title.isEmpty()) return missing(diagnostic, "Telegram не показал заголовок предпросмотра.");
 
         int divider = -1;
+        if (marker != null) {
+            marker.getBoundsInScreen(bounds);
+            if (listBounds.contains(bounds.centerX(), bounds.centerY())) divider = bounds.bottom;
+        }
         int missingMessageAt = -1;
         List<Line> lines = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
         for (AccessibilityNodeInfo n : ui.nodes) {
-            if (!below(n, list)) continue;
+            if (n.equals(list) || n.isEditable()) continue;
             n.getBoundsInScreen(bounds);
-            if (bounds.isEmpty()) continue;
-            if (label(n, s -> s.matches("(?iu)unread messages|непрочитанные сообщения"))) divider = bounds.bottom;
-            if (!list.equals(n.getParent())) continue;
+            if (bounds.isEmpty() || bounds.left < listBounds.left || bounds.right > listBounds.right
+                    || bounds.top >= listBounds.bottom || bounds.bottom <= listBounds.top) continue;
+            boolean messageAction = n.getActionList().stream().anyMatch(a -> WindowUi.text(a.getLabel())
+                    .matches("(?iu)message options|enter selection mode|параметры сообщения|выбрать сообщение"));
+            if (!messageAction && !below(n, list)) continue;
             Line line = line(WindowUi.text(n.getText()), bounds.top);
-            if (line != null && !line.text.isEmpty()) lines.add(line);
-            else if (n.getActionList().stream().anyMatch(a -> WindowUi.text(a.getLabel())
-                    .matches("(?iu)message options|enter selection mode|параметры сообщения|выбрать сообщение")))
-                missingMessageAt = Math.max(missingMessageAt, bounds.top);
+            if (line == null) line = line(WindowUi.text(n.getContentDescription()), bounds.top);
+            if (line != null && !line.text.isEmpty()) {
+                if (seen.add(line.top + "\n" + line.raw)) lines.add(line);
+            } else if (messageAction) missingMessageAt = Math.max(missingMessageAt, bounds.top);
         }
-        if (lines.isEmpty()) return null;
+        if (lines.isEmpty()) return missing(diagnostic, "Telegram показал предпросмотр, но не раскрыл текст сообщений.");
         lines.sort(Comparator.comparingInt(entry -> entry.top));
         boolean forward = list.getActionList().stream()
                 .anyMatch(a -> a.getId() == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
@@ -180,11 +213,13 @@ final class TelegramPreview {
         if (divider < 0) {
             // The chat is unread but Telegram hid the boundary. Report the latest visible incoming message only.
             Line last = lines.get(lines.size() - 1);
-            if (forward || !last.incoming || missingMessageAt >= last.top) return null;
+            if (forward || !last.incoming || missingMessageAt >= last.top)
+                return missing(diagnostic, "Предпросмотр без разделителя не показывает последнее входящее сообщение.");
             unreadLines.clear();
             unreadLines.add(last);
         }
-        if (unreadLines.isEmpty()) return null;
+        if (unreadLines.isEmpty())
+            return missing(diagnostic, "Ниже разделителя пока нет доступного текста входящего сообщения.");
         String status = subtitle.toLowerCase(Locale.ROOT);
         String sender = status.matches("(?s).*(?:members|участник|участниц).*") ? "" : title;
         return new TelegramPreview(title, unreadLines, complete, sender);

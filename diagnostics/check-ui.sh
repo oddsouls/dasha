@@ -92,6 +92,7 @@ mkdir -p android/accessibilityservice
 echo 'package android.graphics;public class Path{public void moveTo(float x,float y){}}' >android/graphics/Path.java
 echo 'package android.accessibilityservice;public class GestureDescription{public static class Builder{public Builder addStroke(StrokeDescription s){return this;}public GestureDescription build(){return new GestureDescription();}} public static class StrokeDescription{public StrokeDescription(Object p,int a,int b){}}}' >android/accessibilityservice/GestureDescription.java
 echo 'package android.accessibilityservice; public class AccessibilityService {public static final int GLOBAL_ACTION_BACK=1;}' > android/accessibilityservice/AccessibilityService.java
+echo 'package android.accessibilityservice; public class AccessibilityServiceInfo {public int flags; public static final int FLAG_INCLUDE_NOT_IMPORTANT_VIEWS=2;}' > android/accessibilityservice/AccessibilityServiceInfo.java
 cat > Sim.java <<'EOF'
 package com.oddsouls.dasha;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -114,6 +115,9 @@ class TelegramNotifications {
 }
 class VoiceLaunchService extends android.content.Context {
  Runnable onBack;
+ android.accessibilityservice.AccessibilityServiceInfo info=new android.accessibilityservice.AccessibilityServiceInfo();
+ android.accessibilityservice.AccessibilityServiceInfo getServiceInfo(){return info;}
+ void setServiceInfo(android.accessibilityservice.AccessibilityServiceInfo next){info=next;}
  void returnToChat(String pkg){}
  boolean performGlobalAction(int action){if(onBack==null)return false;onBack.run();return true;}
  java.util.List<android.view.accessibility.AccessibilityWindowInfo> getWindows(){return java.util.Collections.emptyList();}
@@ -253,7 +257,8 @@ class Sim {
   messages.b=1480;
   add(messages,"already_read",400).text="Ранее прочитано\nReceived at 09:58";
   add(messages,"divider",650).text="Unread Messages";
-  var last=add(messages,"incoming",850);
+  var messageWrapper=add(messages,"message_wrapper",830);
+  var last=add(messageWrapper,"incoming",850);
   last.text="Новое сообщение\nReceived at 09:59Reactions: 👍 1";
   var menu=add(preview,"menu",1600);
   menu.clickable=true;
@@ -266,7 +271,7 @@ class Sim {
   for(int i=0;i<3;i++)ChargeBridge.pending.run();
   assert result[0].contains("Чат «Чат примера»") && result[0].contains("Новое сообщение");
   assert !result[0].contains("Ранее прочитано") && !result[0].contains("Reactions");
-  assert after[0]!=null && menu.clicks==0;
+  assert after[0]!=null && menu.clicks==0 && svc.info.flags==0;
   after[0].run();
   for(int i=0;i<3;i++)ChargeBridge.pending.run();
   assert menu.clicks==1;
@@ -512,6 +517,6 @@ class Sim {
  }
 }
 EOF
-echo 'package android.view.accessibility; public class AccessibilityWindowInfo { public static int TYPE_APPLICATION=1;public int getType(){return 1;} public int getId(){return 0;} public AccessibilityNodeInfo getRoot(){return null;} }' >android/view/accessibility/AccessibilityWindowInfo.java
+echo 'package android.view.accessibility; public class AccessibilityWindowInfo { public static int TYPE_APPLICATION=1;public int getType(){return 1;} public int getId(){return 0;} public CharSequence getTitle(){return null;} public AccessibilityNodeInfo getRoot(){return null;} }' >android/view/accessibility/AccessibilityWindowInfo.java
 javac -encoding UTF-8 -d . $(find android androidx -name '*.java') Sim.java "$src"/{ShotPicker,DeepSeekFlow,TelegramSearch,TelegramRecipient,TelegramInbox,TelegramPreview,TelegramUnread,AppEditor,ChargeMarker,ChargeSession,ChargeExchange,ChargeTreeReader,Order,ReplyTracker,CompanionFlow,CompanionPage,WindowUi,VoicePolicy}.java
 java -ea -cp . com.oddsouls.dasha.Sim
