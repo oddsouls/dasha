@@ -15,7 +15,7 @@ import java.util.regex.Pattern;
 /** Only the transient Telegram chat preview, outside the actual conversation. */
 final class TelegramPreview {
     private static final Pattern DELIVERY = Pattern.compile(
-            "(?iuU)[\\s,]+(received|sent|получено|отправлено|принято)\\s+(?:(?:today at|yesterday at|at|"
+            "(?iu)[\\s,]+(received|sent|получено|отправлено|принято)\\s+(?:(?:today at|yesterday at|at|"
             + "сегодня в|вчера в|в)\\s+)?\\d{1,2}:\\d{2}(?:\\s*[ap]m)?");
     final List<TelegramUnread> messages = new ArrayList<>();
     final List<String> rows = new ArrayList<>();

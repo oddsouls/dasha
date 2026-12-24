@@ -19,9 +19,9 @@ final class TelegramHistory {
             "июля", "августа", "сентября", "октября", "ноября", "декабря"};
     private static final String[] ENGLISH = {"january", "february", "march", "april", "may", "june",
             "july", "august", "september", "october", "november", "december"};
-    private static final Pattern DAY = Pattern.compile("(?iuU)^(\\d{1,2})\\s+([\\p{L}]+)\\.?(?:[,\\s]+\\d{4}(?:\\s*г\\.?)?)?$");
-    private static final Pattern EN_DAY = Pattern.compile("(?iuU)^([\\p{L}]+)\\.?\\s+(\\d{1,2})(?:,?\\s+\\d{4})?$");
-    private static final Pattern DELIVERY = Pattern.compile("(?iuU)[\\s,]+(received|sent|получено|отправлено|принято)\\s+"
+    private static final Pattern DAY = Pattern.compile("(?iu)^(\\d{1,2})\\s+([\\p{L}]+)\\.?(?:[,\\s]+\\d{4}(?:\\s*г\\.?)?)?$");
+    private static final Pattern EN_DAY = Pattern.compile("(?iu)^([\\p{L}]+)\\.?\\s+(\\d{1,2})(?:,?\\s+\\d{4})?$");
+    private static final Pattern DELIVERY = Pattern.compile("(?iu)[\\s,]+(received|sent|получено|отправлено|принято)\\s+"
             + "(?:(?:today at|yesterday at|at|сегодня в|вчера в|в)\\s+)?(\\d{1,2}:\\d{2})(?:\\s*[ap]m)?");
 
     static String date(String label, LocalDate today) {
