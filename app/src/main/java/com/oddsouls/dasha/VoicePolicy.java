@@ -59,6 +59,10 @@ final class VoicePolicy {
                 || "включить микрофон".equalsIgnoreCase(s);
     }
 
+    static boolean voiceOverlay(String label) {
+        return "toggle focus mode".equalsIgnoreCase(label) || "переключить режим фокусировки".equalsIgnoreCase(label);
+    }
+
     static boolean end(String s) {
         switch (s.trim().toLowerCase(Locale.ROOT)) {
             case "end": case "end voice conversation": case "end conversation":

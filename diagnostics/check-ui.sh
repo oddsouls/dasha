@@ -31,13 +31,14 @@ package android.widget;
 public class Toast {public static int LENGTH_LONG=1;public static Toast makeText(Object context,String s,int duration){return new Toast();} public void show(){}}
 EOF
 echo 'package androidx.annotation; public @interface RequiresApi { int value(); }' > androidx/annotation/RequiresApi.java
+echo 'package android; public final class R {public static final class id {public static final int accessibilityActionImeEnter = 94;}}' > android/R.java
 cat > android/view/accessibility/AccessibilityNodeInfo.java <<'EOF'
 package android.view.accessibility;
 import android.os.Bundle;
 import android.graphics.Rect;
 import java.util.ArrayList;
 public class AccessibilityNodeInfo {
- public static final int ACTION_CLICK=1,ACTION_FOCUS=2,ACTION_SET_TEXT=3,ACTION_SCROLL_FORWARD=4;
+ public static final int ACTION_CLICK=1,ACTION_FOCUS=2,ACTION_SET_TEXT=3,ACTION_SCROLL_FORWARD=4,ACTION_SCROLL_BACKWARD=5;
  public static final String ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE="txt";
  public String desc, text;
  public boolean editable, clickable, password;
@@ -327,6 +328,15 @@ class Sim {
   assert field.text.equals("прообраз");
   ChargeBridge.pending.run();
   assert result[0].equals("24 декабря. Второе сообщение прообраз");
+  var extra=svc.root.add(new AccessibilityNodeInfo(null,false,0,50,1216,200));
+  extra.resource="preview_list";
+  var history=TelegramHistory.read(new WindowUi(svc.root),new java.util.HashMap<>(),java.time.LocalDate.now());
+  assert history!=null && history.messages.size()==3 && history.list==list;
+  list.resource="flat_messages";
+  svc.root.children.remove(extra);
+  var flat=TelegramHistory.read(new WindowUi(svc.root),new java.util.HashMap<>(),java.time.LocalDate.now());
+  assert flat!=null && flat.messages.size()==3 && flat.messages.get(2).report().startsWith("24 декабря.");
+  assert svc.info.flags==0;
   assert "23 декабря".equals(TelegramHistory.date("Yesterday",java.time.LocalDate.of(2026,12,24)));
   assert TelegramHistory.date("32 декабря",java.time.LocalDate.of(2026,12,24))==null;
   AccessibilityNodeInfo.pkg=VoiceLaunchService.CHAT;
@@ -412,6 +422,23 @@ class Sim {
   AccessibilityNodeInfo bottom=home.add(new AccessibilityNodeInfo(null,false,964,2095,1132,2263));
   bottom.clickable=true;
   bottom.add(new AccessibilityNodeInfo("Dictation",false,1006,2137,1090,2221));
+  var ime=new AccessibilityNodeInfo(null,true,16,1670,1010,1810);
+  ime.actions.add(new AccessibilityNodeInfo.AccessibilityAction(android.R.id.accessibilityActionImeEnter,"Search"));
+  assert !WindowUi.imeSend(ime);
+  ime.actions.clear();
+  ime.actions.add(new AccessibilityNodeInfo.AccessibilityAction(android.R.id.accessibilityActionImeEnter,"Отправить"));
+  assert WindowUi.imeSend(ime);
+  ime.password=true;
+  assert !WindowUi.imeSend(ime);
+  var geminiRoot=new AccessibilityNodeInfo();
+  var geminiWrapper=add(geminiRoot,"assistant_robin_input_send_button_compose",1800);
+  var child=add(geminiWrapper,"send_child",1810);
+  child.clickable=true;
+  assert new WindowUi(geminiRoot).controlById("assistant_robin_input_send_button_compose")==child;
+  var second=add(geminiWrapper,"other",1850);
+  second.clickable=true;
+  assert new WindowUi(geminiRoot).controlById("assistant_robin_input_send_button_compose")==null;
+  System.out.println("Editor Send: labelled only, password blocked, Compose geminiWrapper and ambiguous controls: OK");
   WindowUi screen=new WindowUi(home);
   if(screen.voiceStart()!=top || !screen.valid(svc,top)) throw new AssertionError("Vivo voice control");
   System.out.println("OK: Vivo toolbar voice label resolves to its clickable parent, ignoring dictation");

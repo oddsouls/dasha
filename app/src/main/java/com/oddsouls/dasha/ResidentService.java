@@ -129,7 +129,8 @@ public final class ResidentService extends Service {
                 if (voice != null && ChargeBridge.current == null && !CompanionFlow.active()
                         && control.beginSession(maskVisible)) voice.requestVoiceLaunch();
                 text = voice == null ? getString(R.string.voice_access)
-                        : !control.pocket() && MainActivity.choosing() ? "Выберите, кто управляет телефоном"
+                        : !control.pocket() && MainActivity.choosing()
+                        ? SettingsActivity.showing() ? "Открыты настройки Даши" : "Выберите, кто управляет телефоном"
                         : control.pocket() && !maskVisible ? "Не удалось закрыть экран. Автоматизация приостановлена."
                         : CompanionFlow.active() ? CompanionFlow.status
                         : ChargeBridge.current != null ? ChargeBridge.current.status : voice.checkVoice();
@@ -150,6 +151,10 @@ public final class ResidentService extends Service {
     static boolean automatic() {
         return current != null && current.control.enabled(current.maskVisible)
                 && (current.control.pocket() || !MainActivity.choosing());
+    }
+
+    static boolean controlsPhone() {
+        return current != null && (current.control.delegated() || current.control.pocket());
     }
 
     static boolean delegated() {
@@ -303,6 +308,7 @@ public final class ResidentService extends Service {
                 .setContentText(failure.isEmpty() ? last : "Ошибка Даши · раскройте уведомление")
                 .setStyle(new Notification.BigTextStyle().bigText(withFailure()
                         + "\nНажмите для управления."));
+        builder.addAction(new Notification.Action.Builder(null, "Даша / Я", menu).build());
         if (control.delegated()) builder.addAction(new Notification.Action.Builder(null,
                 "Вернуть управление", PendingIntent.getService(this, 3,
                 new Intent(this, ResidentService.class).setAction(TAKE_BACK), flags)).build());
@@ -315,6 +321,7 @@ public final class ResidentService extends Service {
 
     private void refresh() {
         if (current == this) getSystemService(NotificationManager.class).notify(10, notification());
+        ControlTileService.refresh();
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int id) {
@@ -355,6 +362,7 @@ public final class ResidentService extends Service {
     private void halt() {
         if (current != this) return;
         current = null;
+        ControlTileService.refresh();
         last = "Контроль выключен";
         main.removeCallbacks(monitor);
         ShotProvider.discard();

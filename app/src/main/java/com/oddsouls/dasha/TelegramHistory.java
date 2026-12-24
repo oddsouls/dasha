@@ -100,12 +100,35 @@ final class TelegramHistory {
     }
 
     static TelegramHistory read(WindowUi ui, Map<String, String> knownDates, LocalDate today) {
+        // A toolbar, suggestions and the chat can each expose a separate list.
+        // Match message metadata first, then identify the one container holding those rows.
         AccessibilityNodeInfo list = null;
+        ArrayList<AccessibilityNodeInfo> lists = new ArrayList<>();
         for (AccessibilityNodeInfo n : ui.nodes) {
-            if (!WindowUi.text(n.getClassName()).endsWith("RecyclerView")) continue;
-            if (list != null) return null;
-            list = n;
+            String type = WindowUi.text(n.getClassName());
+            if (!type.endsWith("RecyclerView") && !type.endsWith("ListView")) continue;
+            lists.add(n);
         }
+        if (lists.size() == 1) list = lists.get(0);
+        else if (lists.size() > 1) {
+            for (AccessibilityNodeInfo row : ui.nodes) {
+                if (row.isEditable()) continue;
+                String value = WindowUi.text(row.getText());
+                if (value.isEmpty()) value = WindowUi.text(row.getContentDescription());
+                if (!DELIVERY.matcher(value).find()) continue;
+                for (AccessibilityNodeInfo candidate : lists) {
+                    if (!inside(row, candidate)) continue;
+                    if (list != null && !list.equals(candidate)) {
+                        if (inside(list, candidate)) continue;
+                        if (!inside(candidate, list)) return null;
+                    }
+                    list = candidate;
+                }
+            }
+        }
+        // Some Android builds flatten Telegram's list but retain the dated message rows.
+        boolean flattened = lists.isEmpty();
+        if (flattened && !ui.nodes.isEmpty()) list = ui.nodes.get(0);
         if (list == null) return null;
         TelegramHistory page = new TelegramHistory(list);
         Rect bounds = new Rect();
@@ -113,7 +136,7 @@ final class TelegramHistory {
         Map<Integer, String> dates = new HashMap<>();
         java.util.Set<String> seen = new java.util.HashSet<>();
         for (AccessibilityNodeInfo n : ui.nodes) {
-            if (n.equals(list) || n.isEditable() || !inside(n, list)) continue;
+            if (n.equals(list) || n.isEditable() || !flattened && !inside(n, list)) continue;
             n.getBoundsInScreen(bounds);
             if (bounds.isEmpty()) continue;
             String value = WindowUi.text(n.getText());
@@ -130,6 +153,7 @@ final class TelegramHistory {
                 if (date != null) dates.put(bounds.top, date);
             }
         }
+        if (flattened && rows.isEmpty()) return null;
         rows.sort(Comparator.comparingInt(row -> row.y));
         List<Integer> dayRows = new ArrayList<>(dates.keySet());
         java.util.Collections.sort(dayRows);

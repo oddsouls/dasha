@@ -132,7 +132,7 @@ final class ChargeTreeReader implements Runnable {
         now = SystemClock.elapsedRealtime();
         if (now >= session.deadline) return;
         switch (exchange.next(root.getWindowId(), now, reply, matched, composer,
-                composer ? contents(page.editor) : null, expected, page.send != null && !page.multipleSend)) {
+                composer ? contents(page.editor) : null, expected, (page.send != null || WindowUi.imeSend(page.editor)) && !page.multipleSend)) {
             case WRITE:
                 if (!valid(page.editor) || !page.editor.isEditable() || !empty(contents(page.editor))) {
                     stop("Поле изменилось. Ввод отменён.");
@@ -155,13 +155,18 @@ final class ChargeTreeReader implements Runnable {
                 changed();
                 break;
             case SEND:
-                boolean clicked = valid(page.send) && page.send.isClickable()
+                boolean sameEditor = valid(page.editor) && page.editor.isEditable()
+                        && expected.contentEquals(contents(page.editor));
+                boolean clicked = false;
+                if (sameEditor && WindowUi.imeSend(page.editor)) {
+                    clicked = page.editor.performAction(android.R.id.accessibilityActionImeEnter);
+                } else if (sameEditor && valid(page.send) && page.send.isClickable()
                         && valid(page.label) && (ChargeExchange.sendLabel(page.label.getContentDescription())
                             || ChargeExchange.sendLabel(page.label.getText()))
-                        && page.send.equals(page.buttonFor(page.label))
-                        && valid(page.editor) && page.editor.isEditable()
-                        && expected.contentEquals(contents(page.editor))
-                        && page.send.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+                        && page.send.equals(page.buttonFor(page.label)) && valid(page.editor)
+                        && expected.contentEquals(contents(page.editor))) {
+                    clicked = page.send.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+                }
                 if (session.kind == ChargeSession.Kind.RELAY) {
                     ChargeBridge.finish(clicked ? "Запрошена передача сообщения в ChatGPT."
                             : "Проверьте поле сообщения в ChatGPT.", clicked);

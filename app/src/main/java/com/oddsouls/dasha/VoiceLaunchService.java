@@ -362,6 +362,9 @@ public final class VoiceLaunchService extends AccessibilityService {
         boolean busy = ui.draft || unavailable;
         boolean live = ui.has(VoicePolicy::active);
         boolean muted = ui.has(VoicePolicy::muted);
+        // The Vivo voice composer hides both microphone controls while a draft is present.
+        if (!live && !muted && ui.draft && !unavailable && ui.has(VoicePolicy::voiceOverlay)
+                && commands.resumeSetup(ui)) return "Отправляю инструкцию Даши";
         VoiceControl.Check check = VoiceControl.check(automatic, true, live || muted);
         if (check == VoiceControl.Check.IDLE) {
             if (voiceWasVisible && !busy && start != null) {
@@ -400,8 +403,7 @@ public final class VoiceLaunchService extends AccessibilityService {
     }
 
     private boolean restoreTranscript(WindowUi ui, boolean automatic, boolean busy, long now) {
-        AccessibilityNodeInfo focus = ui.button(label -> "toggle focus mode".equalsIgnoreCase(label)
-                || "переключить режим фокусировки".equalsIgnoreCase(label));
+        AccessibilityNodeInfo focus = ui.button(VoicePolicy::voiceOverlay);
         android.graphics.Rect area = new android.graphics.Rect();
         if (focus != null) focus.getBoundsInScreen(area);
         int y = area.centerY() - ui.screen.top;

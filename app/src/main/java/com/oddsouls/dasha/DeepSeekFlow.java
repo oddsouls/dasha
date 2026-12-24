@@ -15,7 +15,9 @@ final class DeepSeekFlow implements Runnable {
     private final BiConsumer<String, Boolean> result;
     private Runnable cleanup;
     private int window = -1;
-    private boolean panel, focused, written, sent, copying;
+    private boolean panel, written, sent, copying;
+    private long refocusAt;
+    private int focusAttempts;
     private ShotPicker picker;
     private String prior = "";
     private int priorRow;
@@ -127,7 +129,10 @@ final class DeepSeekFlow implements Runnable {
             return;
         }
         AccessibilityNodeInfo bar = find(ui, "chat_input_bar");
-        if (bar == null) return;
+        if (bar == null) {
+            stage = "DeepSeek открыт, но панель ввода чата не видна.";
+            return;
+        }
         window = ui.id;
         boolean readOnly = question == null && filename == null;
         if (sent || readOnly) {
@@ -168,21 +173,26 @@ final class DeepSeekFlow implements Runnable {
             stage = "В поле DeepSeek должно быть одно вложение с указанным именем.";
             if (attachments != 1 || !named) return;
         } else if (field == null) {
-            if (!focused) {
+            stage = "DeepSeek показывает панель чата без доступного текстового поля.";
+            if (now >= refocusAt && focusAttempts < 3) {
                 AccessibilityNodeInfo hint = find(ui, "chat_voice_placeholder");
                 if (ui.valid(service, hint) && inside(hint, bar)) {
+                    focusAttempts++;
+                    refocusAt = now + 650;
+                    if (hint.isClickable() && click(ui, hint)) return;
                     Rect r = new Rect();
                     hint.getBoundsInScreen(r);
                     if (r.isEmpty()) return;
                     android.graphics.Path path = new android.graphics.Path();
                     path.moveTo(r.centerX(), r.centerY());
-                    focused = service.dispatchGesture(new android.accessibilityservice.GestureDescription.Builder()
+                    service.dispatchGesture(new android.accessibilityservice.GestureDescription.Builder()
                             .addStroke(new android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, 60))
                             .build(), null, null);
                 }
             }
             return;
         } else if (!written) {
+            stage = "DeepSeek открыл редактор, но поле ещё недоступно для ввода.";
             if (!ui.valid(service, field)) return;
             Bundle args = new Bundle();
             args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, question);
@@ -195,12 +205,18 @@ final class DeepSeekFlow implements Runnable {
             return;
         }
         AccessibilityNodeInfo send = find(ui, "chat_send");
-        if (!inside(send, bar) || !ui.valid(service, send)) return;
+        stage = "DeepSeek принял текст, жду доступную отправку в этом же чате.";
+        boolean ime = filename == null && field != null && ui.valid(service, field)
+                && question.equals(WindowUi.contents(field)) && WindowUi.imeSend(field);
+        if (!ime && (!inside(send, bar) || !ui.valid(service, send))) return;
         Answer old = answer(ui);
         prior = old == null ? "" : old.text;
         priorRow = old == null ? 0 : old.button.hashCode();
         sent = true;
-        if (!click(ui, send)) { end("DeepSeek отклонил отправку.", false); return; }
+        if (!(ime ? field.performAction(android.R.id.accessibilityActionImeEnter) : click(ui, send))) {
+            end("DeepSeek отклонил отправку.", false);
+            return;
+        }
         deadline = now + 180000;
         service.beginExternal(181000);
     }

@@ -42,6 +42,36 @@ final class CompanionPage {
         return title(WindowUi.text(header.getText()), WindowUi.text(header.getContentDescription()));
     }
 
+    AccessibilityNodeInfo sendButton() {
+        if (!order.telegram && AppEditor.geminiWindow(ui)) {
+            AccessibilityNodeInfo resource = ui.controlById("assistant_robin_input_send_button_compose");
+            if (resource != null) return resource;
+        }
+        return ui.button(ChargeExchange::sendLabel);
+    }
+
+    boolean fullGeminiText(AccessibilityNodeInfo copy) {
+        if (order.telegram || response.isEmpty() || copy == null || ui.generating || response.endsWith("…")
+                || response.endsWith("...") || response.endsWith("...truncated")) return false;
+        Rect bounds = new Rect();
+        copy.getBoundsInScreen(bounds);
+        int limit = bounds.centerY(), previous = -1;
+        for (AccessibilityNodeInfo n : ui.nodes) {
+            if (!WindowUi.text(n.getViewIdResourceName()).endsWith("/assistant_robin_message_content_actions_options_copy_content")) continue;
+            n.getBoundsInScreen(bounds);
+            if (bounds.centerY() < limit) previous = Math.max(previous, bounds.centerY());
+        }
+        int count = 0;
+        for (AccessibilityNodeInfo n : ui.nodes) {
+            if (!WindowUi.text(n.getViewIdResourceName()).endsWith("/assistant_robin_text")) continue;
+            n.getBoundsInScreen(bounds);
+            if (bounds.centerY() <= previous || bounds.centerY() >= limit) continue;
+            if (!response.equals(WindowUi.text(n.getText()).trim()) || n.isEditable() || n.isPassword()) return false;
+            count++;
+        }
+        return count == 1;
+    }
+
     AccessibilityNodeInfo copyButton() {
         Rect bounds = new Rect();
         AccessibilityNodeInfo found = null;

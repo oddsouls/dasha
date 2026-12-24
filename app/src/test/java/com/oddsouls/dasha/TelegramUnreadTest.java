@@ -6,6 +6,16 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class TelegramUnreadTest {
+    @Test public void telegramActionsMayLackASemanticReadFlag() {
+        assertTrue(TelegramUnread.readLabel("Mark as read"));
+        assertTrue(TelegramUnread.readLabel(" MARK READ "));
+        assertTrue(TelegramUnread.readLabel("Отметить как прочитанное"));
+        assertTrue(TelegramUnread.readLabel("Пометить прочитанным"));
+        assertFalse(TelegramUnread.readLabel("Reply"));
+        assertFalse(TelegramUnread.readLabel("Mark as unread"));
+        assertFalse(TelegramUnread.readLabel("Отключить уведомления"));
+    }
+
     @Test public void preservesGroupAndSenderInUnreadPreview() {
         TelegramUnread entry = TelegramUnread.preview(
                 "Group. Тестовый чат. Notifications muted. 3 new messages. Received today at 7:56 AM. Аня. Как дела?");

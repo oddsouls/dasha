@@ -82,7 +82,7 @@ final class TelegramInbox implements Runnable {
             return;
         }
         current = new TelegramInbox(service, result, afterDelivery, snapshot != null, null);
-        current.includePreviewViews();
+        current.addedViewFlag = includeMessageViews(service);
         service.beginExternal(13500);
         changed();
     }
@@ -104,18 +104,19 @@ final class TelegramInbox implements Runnable {
         ChargeBridge.MAIN.post(current);
     }
 
-    private void includePreviewViews() {
+    static boolean includeMessageViews(VoiceLaunchService service) {
         AccessibilityServiceInfo info = service.getServiceInfo();
-        if (info == null) return;
+        if (info == null) return false;
         int flag = AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS;
-        if ((info.flags & flag) != 0) return;
+        if ((info.flags & flag) != 0) return false;
         info.flags |= flag;
         try {
             service.setServiceInfo(info);
-            addedViewFlag = true;
+            return true;
         } catch (RuntimeException unavailable) {
-            ErrorLog.write(service, "Android оставил обычный режим чтения предпросмотра Telegram.");
+            ErrorLog.write(service, "Android оставил обычный режим чтения сообщений Telegram.");
         }
+        return false;
     }
 
     static void cancel() {
@@ -123,11 +124,10 @@ final class TelegramInbox implements Runnable {
         if (task == null) return;
         current = null;
         ChargeBridge.MAIN.removeCallbacks(task);
-        task.restoreViewFlag();
+        if (task.addedViewFlag) restoreViewFlag(task.service);
     }
 
-    private void restoreViewFlag() {
-        if (!addedViewFlag) return;
+    static void restoreViewFlag(VoiceLaunchService service) {
         AccessibilityServiceInfo info = service.getServiceInfo();
         if (info == null) return;
         info.flags &= ~AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS;

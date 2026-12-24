@@ -98,6 +98,10 @@ final class TelegramUnread {
         return report.toString();
     }
 
+    static boolean readLabel(String title) {
+        return title.trim().matches("(?iu)mark (?:as )?read|(?:по|от)метить (?:как )?прочитанн(?:ым|ыми|ое|ые)|в прочитанные");
+    }
+
     static boolean sameMessages(List<TelegramUnread> before, List<TelegramUnread> after) {
         if (before.size() != after.size()) return false;
         for (int i = 0; i < before.size(); i++) {

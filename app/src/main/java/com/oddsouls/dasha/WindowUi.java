@@ -104,6 +104,35 @@ final class WindowUi {
         return found;
     }
 
+    // A generic Enter might insert a newline. Require an explicit send label from the focused editor.
+    static boolean imeSend(AccessibilityNodeInfo field) {
+        if (field == null || !field.isEditable() || !field.isFocused() || field.isPassword()
+                || !field.isVisibleToUser() || !field.isEnabled()) return false;
+        for (AccessibilityNodeInfo.AccessibilityAction action : field.getActionList()) {
+            if (action.getId() == android.R.id.accessibilityActionImeEnter
+                    && ChargeExchange.sendLabel(action.getLabel())) return true;
+        }
+        return false;
+    }
+
+    /** Compose can put the resource ID on a wrapper and its action on a child. */
+    AccessibilityNodeInfo controlById(String resource) {
+        AccessibilityNodeInfo match = null;
+        for (AccessibilityNodeInfo node : nodes) {
+            if (!node.isEnabled() || !node.isClickable() || node.isEditable()) continue;
+            AccessibilityNodeInfo parent = node;
+            for (int i = 0; i < 5 && belongs(parent); i++, parent = parent.getParent()) {
+                if (!parent.isEnabled() || parent.isEditable() || parent.isPassword()) break;
+                String name = text(parent.getViewIdResourceName());
+                if (!name.equals(resource) && !name.endsWith("/" + resource)) continue;
+                if (match != null && !match.equals(node)) return null;
+                match = node;
+                break;
+            }
+        }
+        return match;
+    }
+
     boolean belongs(AccessibilityNodeInfo n) {
         return n != null && pkg.equals(String.valueOf(n.getPackageName())) && id == n.getWindowId();
     }

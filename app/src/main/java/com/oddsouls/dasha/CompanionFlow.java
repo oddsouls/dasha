@@ -298,6 +298,7 @@ final class CompanionFlow implements Runnable {
                     }
                     return;
                 }
+                boolean verifiedText = page.fullGeminiText(copy) && ui.valid(service, copy);
                 long since = System.currentTimeMillis();
                 if (!copy.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
                     end("Gemini отклонил нажатие «Скопировать».");
@@ -307,8 +308,9 @@ final class CompanionFlow implements Runnable {
                 status = "Проверяю ответ Gemini в буфере обмена.";
                 ReplyClipboardActivity.read(service, since, false, result, value -> {
                     if (current != this) return;
-                    if (value == null) end("В буфере обмена нет текста, совпадающего с ответом Gemini.");
-                    else end("Ответ Gemini. " + value, true);
+                    if (value != null) end("Ответ Gemini. " + value, true);
+                    else if (verifiedText) end("Ответ Gemini. " + result, true);
+                    else end("Gemini. Содержимое буфера отличается от текста выбранного ответа.");
                 });
                 return;
             }
@@ -327,15 +329,23 @@ final class CompanionFlow implements Runnable {
         }
         String existing = AppEditor.contents(ui, editor);
         boolean replace = voiceResult != null && !exchange.pending() && AppEditor.canReplace(ui, editor);
-        AccessibilityNodeInfo send = ui.button(ChargeExchange::sendLabel);
+        AccessibilityNodeInfo send = page.sendButton();
         ChargeExchange.Step step = exchange.next(ui.id, now, false, false, true,
-                replace ? "" : existing, order.message, send != null);
+                replace ? "" : existing, order.message, send != null || WindowUi.imeSend(editor));
         switch (step) {
             case WRITE:
                 if (!page.stillSelected(service) || !ui.valid(service, editor) || !existing.equals(AppEditor.contents(ui, editor))
                         || (replace && !AppEditor.canReplace(ui, editor))) {
                     end("Ввод отменён. Проверьте поле сообщения.");
                     return;
+                }
+                if (!order.telegram && !editor.isFocused()) {
+                    editor.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+                    if (!ui.valid(service, editor) || !AppEditor.geminiField(editor)
+                            || !existing.equals(AppEditor.contents(ui, editor))) {
+                        end("Gemini сменил поле ввода при фокусировке.");
+                        return;
+                    }
                 }
                 Bundle args = new Bundle();
                 args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, order.message);
@@ -346,15 +356,20 @@ final class CompanionFlow implements Runnable {
                 status = "Проверяю адресата и введённый текст.";
                 break;
             case SEND:
-                if (!page.stillSelected(service) || !ui.valid(service, send) || !send.isClickable()
-                        || !send.equals(ui.button(ChargeExchange::sendLabel)) || !ui.valid(service, editor)
+                if (!page.stillSelected(service) || !ui.valid(service, editor)
                         || !order.message.equals(WindowUi.contents(editor))) {
                     end("Изменилось поле отправки. Проверьте черновик.");
                     return;
                 }
+                boolean ime = WindowUi.imeSend(editor);
+                if (!ime && (!ui.valid(service, send) || !send.isClickable() || !send.equals(page.sendButton()))) {
+                    end("В окне изменилось действие отправки. Проверьте черновик.");
+                    return;
+                }
                 if (!page.response.isEmpty()) tracker = new ReplyTracker(page.response, order.message);
                 clicked = true;
-                if (!send.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+                if (!(ime ? editor.performAction(android.R.id.accessibilityActionImeEnter)
+                        : send.performAction(AccessibilityNodeInfo.ACTION_CLICK)))
                     end("Android отклонил нажатие «Отправить». Проверьте чат.");
                 else status = "Запрошена отправка. Жду ответ.";
                 break;

@@ -105,11 +105,10 @@ public final class TelegramNotifications extends NotificationListenerService {
         PendingIntent found = null;
         for (Notification.Action action : notification.actions) {
             if (action == null || action.actionIntent == null) continue;
-            if (Build.VERSION.SDK_INT >= 28) {
-                if (action.getSemanticAction() != Notification.Action.SEMANTIC_ACTION_MARK_AS_READ) continue;
-            } else if (!WindowUi.text(action.title).matches("(?iu)mark as read|пометить прочитанным|отметить прочитанным")) {
-                continue;
-            }
+            int semantic = Build.VERSION.SDK_INT >= 28 ? action.getSemanticAction() : 0;
+            if (semantic != Notification.Action.SEMANTIC_ACTION_MARK_AS_READ
+                    && (semantic != 0 || !TelegramUnread.readLabel(WindowUi.text(action.title)))) continue;
+            if (action.getRemoteInputs() != null && action.getRemoteInputs().length > 0) continue;
             PendingIntent intent = action.actionIntent;
             if (!CompanionFlow.TELEGRAM.equals(intent.getCreatorPackage())
                     || Build.VERSION.SDK_INT >= 31 && !intent.isBroadcast()) continue;
@@ -126,11 +125,6 @@ public final class TelegramNotifications extends NotificationListenerService {
         int changed = 0, missingAction = 0;
         Set<PendingIntent> sent = new HashSet<>();
         for (ReadTarget target : targets) {
-            if (target.action == null) {
-                missingAction++;
-                continue;
-            }
-            if (sent.contains(target.action)) continue;
             try {
                 StatusBarNotification[] current = listener.getActiveNotifications(new String[]{target.key});
                 if (current == null || current.length != 1) continue;
@@ -139,12 +133,18 @@ public final class TelegramNotifications extends NotificationListenerService {
                 if (n == null || !target.key.equals(latest.getKey()) || target.posted != latest.getPostTime()
                         || target.when != n.when || target.number != n.number
                         || !TelegramUnread.sameMessages(target.messages, messages(latest))
-                        || !target.action.equals(action(n))) {
+                        || !java.util.Objects.equals(target.action, action(n))) {
                     changed++;
                     continue;
                 }
-                sent.add(target.action);
-                target.action.send();
+                if (target.action != null) {
+                    if (sent.add(target.action)) target.action.send();
+                } else {
+                    missingAction++;
+                }
+                // A Telegram reminder may have no read action. Clear only the delivered,
+                // unchanged message notification, never its group or a newer update.
+                dismissDelivered(listener, target);
             } catch (PendingIntent.CanceledException | RuntimeException unavailable) {
                 ErrorLog.write(context, "Telegram. Android отклонил действие «Пометить прочитанным».");
             }
@@ -152,6 +152,18 @@ public final class TelegramNotifications extends NotificationListenerService {
         if (changed > 0) ErrorLog.write(context, "Telegram. Во время ответа изменились уведомления — " + changed + ".");
         if (missingAction > 0) ErrorLog.write(context, "Telegram. Уведомления без действия «Пометить прочитанным» — "
                 + missingAction + ".");
+    }
+
+    private static void dismissDelivered(TelegramNotifications listener, ReadTarget target) {
+        StatusBarNotification[] matches = listener.getActiveNotifications(new String[]{target.key});
+        if (matches == null || matches.length != 1) return;
+        StatusBarNotification current = matches[0];
+        Notification n = current.getNotification();
+        if (n == null || !current.isClearable() || !target.key.equals(current.getKey())
+                || target.posted != current.getPostTime() || target.when != n.when || target.number != n.number
+                || !TelegramUnread.sameMessages(target.messages, messages(current))
+                || !java.util.Objects.equals(target.action, action(n))) return;
+        listener.cancelNotification(target.key);
     }
 
     @SuppressWarnings("deprecation") // Legacy sender field is still needed on Android 8.

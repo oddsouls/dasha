@@ -26,8 +26,16 @@
         <activity android:name=".ChargeActivity" android:label="@string/charge_shortcut" android:exported="false"/>
         <activity android:name=".CompanionActivity" android:exported="false"/>
         <activity android:name=".ToolSuggestionsActivity" android:exported="false"/>
+        <activity android:name=".SettingsActivity" android:exported="false"/>
         <provider android:name=".ShotProvider" android:authorities="com.oddsouls.dasha.shot"
             android:exported="false" android:grantUriPermissions="true"/>
+        <service android:name=".ControlTileService" android:label="Даша"
+            android:icon="@drawable/ic_dasha_notification" android:exported="true"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE"/>
+            </intent-filter>
+        </service>
         <service android:name=".ResidentService" android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="User-started ChatGPT voice monitoring and proximity-based pocket mode"/>

@@ -39,7 +39,7 @@ final class TelegramNavigator implements Runnable {
     private final TelegramRecipient recipient;
     private final TelegramSearch navigation;
     private final long deadline = SystemClock.elapsedRealtime() + LIMIT;
-    private boolean pressedMenu, pressedSearch, enteredSearch;
+    private boolean pressedMenu, pressedSearch, enteredSearch, addedViewFlag;
     private long nextBack, scrollAt;
     private int backPresses, scrolls;
     private String beforeScroll;
@@ -64,6 +64,7 @@ final class TelegramNavigator implements Runnable {
             return;
         }
         current = new TelegramNavigator(service, cursor, mode, keyword, result);
+        current.addedViewFlag = TelegramInbox.includeMessageViews(service);
         service.beginExternal(LIMIT + 1500);
         changed();
     }
@@ -75,8 +76,11 @@ final class TelegramNavigator implements Runnable {
     }
 
     static void cancel() {
-        if (current != null) ChargeBridge.MAIN.removeCallbacks(current);
+        TelegramNavigator task = current;
+        if (task == null) return;
         current = null;
+        ChargeBridge.MAIN.removeCallbacks(task);
+        if (task.addedViewFlag) TelegramInbox.restoreViewFlag(task.service);
     }
 
     private void finish(String message, boolean success) {
@@ -337,6 +341,13 @@ final class TelegramNavigator implements Runnable {
         if (bottom - top < 180) {
             finish("Клавиатура закрывает область истории Telegram.", false);
             return false;
+        }
+        int action = older ? AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD : AccessibilityNodeInfo.ACTION_SCROLL_FORWARD;
+        if (history.list.isScrollable() && history.list.performAction(action)) {
+            beforeScroll = signature;
+            scrollAt = now;
+            scrolls++;
+            return true;
         }
         int x = bounds.centerX();
         Path drag = new Path();

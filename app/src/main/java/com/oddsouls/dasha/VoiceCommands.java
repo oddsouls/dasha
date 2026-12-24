@@ -89,6 +89,7 @@ final class VoiceCommands {
         retryAt = SystemClock.elapsedRealtime() + 30_000;
         ChargeBridge.sendInVoice(service, ui.id, draft, delivered -> {
             if (delivered) ready(recognizedId, true);
+            else retryAt = SystemClock.elapsedRealtime() + 1000;
         }, true);
         return true;
     }
@@ -207,6 +208,9 @@ final class VoiceCommands {
                     }
                 } else if (currentResult != null) {
                     result = currentResult;
+                } else {
+                    // Retry only while the matching setup draft is still in the live voice composer.
+                    retryAt = SystemClock.elapsedRealtime() + 1000;
                 }
             });
             return "Голос включён · связываю Дашу с чатом";
@@ -252,7 +256,7 @@ final class VoiceCommands {
             return;
         }
         if (!ResidentService.automatic() && command.tool.switchesApp()) {
-            complete(command, "Телефоном управляет пользователь. Для переключения приложений выберите «Даша» в настройках Даши.", false);
+            complete(command, "Телефон в ручном режиме. Для переключения приложений нажмите «Даша» на главном экране приложения.", false);
             return;
         }
         switch (command.tool) {
