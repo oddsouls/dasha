@@ -180,6 +180,27 @@ public class VoiceCommandTest {
                 "Ответь Ирине Герде в WhatsApp окей"}) assertNull(phrase, spoken(phrase));
     }
 
+    @Test public void navigatesTheSelectedChatAndSearchesWithinIt() {
+        VoiceCommand c = spoken("Даша, открой чат Хайтэк Плюс");
+        assertEquals(VoiceCommand.Tool.CHAT_OPEN, c.tool);
+        assertEquals("Хайтэк Плюс", c.app);
+        TelegramRecipient chat = TelegramRecipient.forChat(c.app);
+        assertTrue(chat.matches("Хайтек+"));
+        assertTrue(chat.matches("Хайтэк +"));
+        assertFalse(chat.matches("Хайтек Плюс Архив"));
+        c = spoken("Открой чат Хайтэк плюс, прочитай сообщение");
+        assertEquals(VoiceCommand.Tool.CHAT_FIRST, c.tool);
+        assertEquals("Хайтэк плюс", c.app);
+        assertEquals(VoiceCommand.Tool.CHAT_FIRST, spoken("Прочитай сообщение").tool);
+        assertEquals(VoiceCommand.Tool.CHAT_PREVIOUS, spoken("Прочитай предыдущее сообщение.").tool);
+        assertEquals(VoiceCommand.Tool.CHAT_NEXT, spoken("Прочитай следующее сообщение.").tool);
+        c = spoken("Найди сообщение по ключевому слову «Прообраз»");
+        assertEquals(VoiceCommand.Tool.CHAT_FIND, c.tool);
+        assertEquals("Прообраз", c.text);
+        assertNull(spoken("Найди сообщение"));
+        assertNull(spoken("Не открывай чат Хайтэк Плюс"));
+    }
+
     @Test public void exactTelegramDestinationAndPayload() {
         VoiceCommand c = spoken("Отправь в чат Семья текст Скоро буду");
         assertEquals(VoiceCommand.Tool.CHAT_SEND, c.tool);

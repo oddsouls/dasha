@@ -19,9 +19,9 @@ final class TelegramSearch {
 
     TelegramSearch(String name) { this(name, false); }
 
-    TelegramSearch(String name, boolean spoken) {
-        recipient = new TelegramRecipient(name, spoken);
-    }
+    TelegramSearch(String name, boolean spoken) { this(new TelegramRecipient(name, spoken)); }
+
+    TelegramSearch(TelegramRecipient recipient) { this.recipient = recipient; }
 
     String matchedTitle() { return matchedTitle; }
 

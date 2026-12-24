@@ -89,7 +89,7 @@ echo 'package android.os; public class BatteryManager{public static final int BA
 echo 'package android.os; public class Looper{public static Looper getMainLooper(){return null;}}' > android/os/Looper.java
 echo 'package android.os; public class Handler{public static Runnable task;public Handler(Looper l){} public void removeCallbacks(Object o){task=null;} public void postDelayed(Runnable r,long n){if(n<300000)task=r;}}' > android/os/Handler.java
 mkdir -p android/accessibilityservice
-echo 'package android.graphics;public class Path{public void moveTo(float x,float y){}}' >android/graphics/Path.java
+echo 'package android.graphics;public class Path{public void moveTo(float x,float y){} public void lineTo(float x,float y){}}' >android/graphics/Path.java
 echo 'package android.accessibilityservice;public class GestureDescription{public static class Builder{public Builder addStroke(StrokeDescription s){return this;}public GestureDescription build(){return new GestureDescription();}} public static class StrokeDescription{public StrokeDescription(Object p,int a,int b){}}}' >android/accessibilityservice/GestureDescription.java
 echo 'package android.accessibilityservice; public class AccessibilityService {public static final int GLOBAL_ACTION_BACK=1;}' > android/accessibilityservice/AccessibilityService.java
 echo 'package android.accessibilityservice; public class AccessibilityServiceInfo {public int flags; public static final int FLAG_INCLUDE_NOT_IMPORTANT_VIEWS=2;}' > android/accessibilityservice/AccessibilityServiceInfo.java
@@ -290,6 +290,49 @@ class Sim {
   System.out.println("Telegram preview: unread divider, mark after delivery, changed and partial previews left unread: OK");
  }
 
+ static void telegramHistory() {
+  VoiceLaunchService svc=new VoiceLaunchService();
+  AccessibilityNodeInfo.pkg=CompanionFlow.TELEGRAM;
+  var root=svc.root;
+  add(root,"chat_title",150).text="Хайтэк+";
+  var list=root.add(new AccessibilityNodeInfo(null,false,0,320,1216,2280));
+  list.resource="preview_list";
+  add(list,"date_before",350).text="23 декабря";
+  add(list,"already_read",460).text="Прочитано ранее\nReceived at 09:56";
+  add(list,"date",600).text="December 24";
+  add(list,"divider",720).text="Unread Messages";
+  add(list,"incoming",850).text="Первое новое\nReceived at 09:58";
+  add(list,"incoming",1050).text="Второе сообщение прообраз\nReceived at 09:59Reactions: 👍 1";
+  var search=add(root,"search",170);search.desc="Search";search.clickable=true;
+  var cursor=new TelegramNavigator.Cursor("Хайтэк Плюс");
+  String[] result={null};
+  TelegramNavigator.start(svc,cursor,TelegramNavigator.Mode.OPEN,null,(m,ok)->{assert ok;result[0]=m;});
+  ChargeBridge.pending.run();
+  assert result[0].contains("Хайтэк+") && cursor.first.text.equals("Первое новое");
+  TelegramNavigator.start(svc,cursor,TelegramNavigator.Mode.FIRST,null,(m,ok)->{assert ok;result[0]=m;});
+  ChargeBridge.pending.run();
+  assert result[0].equals("24 декабря. Первое новое");
+  TelegramNavigator.start(svc,cursor,TelegramNavigator.Mode.NEXT,null,(m,ok)->{assert ok;result[0]=m;});
+  ChargeBridge.pending.run();
+  assert result[0].equals("24 декабря. Второе сообщение прообраз");
+  for(String expected:new String[]{"24 декабря. Первое новое","23 декабря. Прочитано ранее"}){
+    TelegramNavigator.start(svc,cursor,TelegramNavigator.Mode.PREVIOUS,null,(m,ok)->{assert ok;result[0]=m;});
+    ChargeBridge.pending.run();
+    assert result[0].equals(expected);
+  }
+  var field=add(root,"search_field",173);field.editable=true;field.desc="Search";
+  add(root,"search_result_marker",1580).desc="Next search result";
+  TelegramNavigator.start(svc,cursor,TelegramNavigator.Mode.FIND,"прообраз",(m,ok)->{assert ok;result[0]=m;});
+  ChargeBridge.pending.run();
+  assert field.text.equals("прообраз");
+  ChargeBridge.pending.run();
+  assert result[0].equals("24 декабря. Второе сообщение прообраз");
+  assert "23 декабря".equals(TelegramHistory.date("Yesterday",java.time.LocalDate.of(2026,12,24)));
+  assert TelegramHistory.date("32 декабря",java.time.LocalDate.of(2026,12,24))==null;
+  AccessibilityNodeInfo.pkg=VoiceLaunchService.CHAT;
+  System.out.println("Telegram history: select, first unread, previous and next, scoped search, dates first: OK");
+ }
+
  static void testVoiceDraft(VoiceLaunchService svc,boolean telegram,boolean edited) {
   AccessibilityNodeInfo.pkg=telegram?CompanionFlow.TELEGRAM:"com.google.android.googlequicksearchbox";
   var root=svc.root=new AccessibilityNodeInfo();
@@ -360,7 +403,7 @@ class Sim {
  }
 
  public static void main(String[] args) {
- try { attachments(); } catch(Exception e){throw new RuntimeException(e);} deep(); telegramPreviews(); AccessibilityNodeInfo.pkg=VoiceLaunchService.CHAT;
+ try { attachments(); } catch(Exception e){throw new RuntimeException(e);} deep(); telegramPreviews(); telegramHistory(); AccessibilityNodeInfo.pkg=VoiceLaunchService.CHAT;
   VoiceLaunchService svc=new VoiceLaunchService();
   AccessibilityNodeInfo home=svc.root;
   AccessibilityNodeInfo top=home.add(new AccessibilityNodeInfo(null,false,978,175,1146,343));
@@ -517,6 +560,6 @@ class Sim {
  }
 }
 EOF
-echo 'package android.view.accessibility; public class AccessibilityWindowInfo { public static int TYPE_APPLICATION=1;public int getType(){return 1;} public int getId(){return 0;} public CharSequence getTitle(){return null;} public AccessibilityNodeInfo getRoot(){return null;} }' >android/view/accessibility/AccessibilityWindowInfo.java
-javac -encoding UTF-8 -d . $(find android androidx -name '*.java') Sim.java "$src"/{ShotPicker,DeepSeekFlow,TelegramSearch,TelegramRecipient,TelegramInbox,TelegramPreview,TelegramUnread,AppEditor,ChargeMarker,ChargeSession,ChargeExchange,ChargeTreeReader,Order,ReplyTracker,CompanionFlow,CompanionPage,WindowUi,VoicePolicy}.java
+echo 'package android.view.accessibility; public class AccessibilityWindowInfo { public static int TYPE_APPLICATION=1,TYPE_INPUT_METHOD=2;public int getType(){return 1;} public int getId(){return 0;} public CharSequence getTitle(){return null;} public void getBoundsInScreen(android.graphics.Rect r){} public AccessibilityNodeInfo getRoot(){return null;} }' >android/view/accessibility/AccessibilityWindowInfo.java
+javac -encoding UTF-8 -d . $(find android androidx -name '*.java') Sim.java "$src"/{ShotPicker,DeepSeekFlow,TelegramSearch,TelegramRecipient,TelegramInbox,TelegramPreview,TelegramUnread,TelegramHistory,TelegramNavigator,AppEditor,ChargeMarker,ChargeSession,ChargeExchange,ChargeTreeReader,Order,ReplyTracker,CompanionFlow,CompanionPage,WindowUi,VoicePolicy}.java
 java -ea -cp . com.oddsouls.dasha.Sim

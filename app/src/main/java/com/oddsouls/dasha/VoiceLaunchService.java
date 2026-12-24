@@ -397,6 +397,7 @@ public final class VoiceLaunchService extends AccessibilityService {
         DeepSeekFlow.changed(event.getPackageName());
         if (CompanionFlow.TELEGRAM.equals(String.valueOf(event.getPackageName()))) {
             TelegramCopy.changed();
+            TelegramNavigator.changed();
             TelegramInbox.changed();
         }
         if (android.os.Build.VERSION.SDK_INT >= 34) WindowShot.chatChanged();
@@ -416,6 +417,7 @@ public final class VoiceLaunchService extends AccessibilityService {
         VoiceAppAction.cancel();
         DeepSeekFlow.cancel();
         TelegramCopy.cancel();
+        TelegramNavigator.cancel();
         TelegramInbox.cancel();
         ReplyClipboardActivity.cancel();
         if (android.os.Build.VERSION.SDK_INT >= 34) WindowShot.cancel();

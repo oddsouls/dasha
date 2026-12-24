@@ -15,6 +15,13 @@ final class VoiceText {
     private static final String GEM = "(?:gemini|джемини|джиминай|джеминай|гемини)";
     private static final int FLAGS = Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE;
     private static final String CHAT = "(?:(?:в |из )?" + TG + " )?(?:в |из )?чат(?:е|а)? +";
+    private static final Pattern CHAT_OPEN = Pattern.compile(
+            "^(?:открой|зайди в) (?:в " + TG + " )?чат\\s+(.+?)(?: в " + TG + ")?$", FLAGS);
+    private static final Pattern CHAT_OPEN_AND_READ = Pattern.compile(
+            "^(?:открой|зайди в) (?:в " + TG + " )?чат\\s+(.+?)(?:[,.;]\\s*|\\s+)(?:и\\s+)?"
+            + "прочитай (?:первое непрочитанное )?сообщение$", FLAGS);
+    private static final Pattern CHAT_FIND = Pattern.compile(
+            "^найди (?:мне )?сообщение(?: (?:по слову|со словом|по ключевому слову|ключевое слово))?[:,]?\\s+(.+)$", FLAGS);
     private static final Pattern CHAT_READ = Pattern.compile(
             "^(?:прочитай|покажи|получи|скопируй|зачитай) (?:последн(?:ий|ее|ие) )?(?:ответ|сообщени[ея]) "
             + CHAT + "(.+?)(?: (?:в )?" + TG + ")?$", FLAGS);
@@ -167,6 +174,16 @@ final class VoiceText {
         if (line.matches("(?iu)^предложи инструмент[:,]? .+"))
             return VoiceCommand.local(id, VoiceCommand.Tool.SUGGEST, null, line.replaceFirst("(?iu)^предложи инструмент[:,]? +", ""));
         line = line.replaceFirst("[?!.…]+$", "").trim().replaceFirst("(?iu),? пожалуйста$", "");
+        m = CHAT_OPEN_AND_READ.matcher(line);
+        if (m.matches()) return openChat(id, m.group(1), true);
+        m = CHAT_OPEN.matcher(line);
+        if (m.matches()) return openChat(id, m.group(1), false);
+        m = CHAT_FIND.matcher(line);
+        if (m.matches()) {
+            String keyword = chatTitle(m.group(1));
+            if (keyword.length() > 200 || keyword.matches("(?iu)в (?:чате|телеграме|телеге)")) return null;
+            return VoiceCommand.local(id, VoiceCommand.Tool.CHAT_FIND, null, keyword);
+        }
         m = CHAT_READ.matcher(line);
         if (m.matches()) return named(id, chatTitle(m.group(1)), null);
         m = OPEN.matcher(line);
@@ -179,7 +196,13 @@ final class VoiceText {
         VoiceCommand reading = reading(q, id);
         if (reading != null) return reading;
         VoiceCommand.Tool tool;
-        if (q.matches("(?:прочитай|скопируй|получи|зачитай|передай|дай) (?:мне )?(?:последний )?ответ (?:из |в |от )?" + DEEP))
+        if (q.matches("(?:прочитай|зачитай) (?:мне )?(?:первое непрочитанное |непрочитанное )?сообщение"))
+            tool = VoiceCommand.Tool.CHAT_FIRST;
+        else if (q.matches("(?:прочитай|зачитай|покажи) (?:мне )?предыдущее сообщение"))
+            tool = VoiceCommand.Tool.CHAT_PREVIOUS;
+        else if (q.matches("(?:прочитай|зачитай|покажи) (?:мне )?следующее сообщение"))
+            tool = VoiceCommand.Tool.CHAT_NEXT;
+        else if (q.matches("(?:прочитай|скопируй|получи|зачитай|передай|дай) (?:мне )?(?:последний )?ответ (?:из |в |от )?" + DEEP))
             tool = VoiceCommand.Tool.DEEPSEEK_REPLY;
         else if (q.matches("(?:прочитай|скопируй|покажи|получи|зачитай|передай|дай) (?:мне )?(?:последний )?ответ (?:из |в |от )?(?:" + GEM + "|жанны)"))
             tool = VoiceCommand.Tool.GEMINI_REPLY;
@@ -250,6 +273,12 @@ final class VoiceText {
 
     private static boolean timeRequest(String q) {
         return q.matches("(?:(?:какой[, ]+)?который (?:сейчас )?час|какой (?:сейчас )?час|сколько (?:сейчас )?врем(?:ени|я)|какое (?:сейчас )?время|время)(?: (?:на телефоне|сейчас|в телефоне))?");
+    }
+
+    private static VoiceCommand openChat(String id, String raw, boolean read) {
+        String title = chatTitle(raw);
+        if (title.isEmpty() || title.length() > 100 || title.contains("«") || title.contains("»")) return null;
+        return VoiceCommand.local(id, read ? VoiceCommand.Tool.CHAT_FIRST : VoiceCommand.Tool.CHAT_OPEN, title, null);
     }
 
     private static VoiceCommand named(String id, String chat, String text) {

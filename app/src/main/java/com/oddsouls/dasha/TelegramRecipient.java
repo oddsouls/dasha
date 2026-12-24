@@ -11,11 +11,23 @@ final class TelegramRecipient {
     static final String NAME_WORD = "[\\p{L}][\\p{L}\\p{M}'’\\-]{1,44}";
     private static final Pattern NAME = Pattern.compile(NAME_WORD + "(?:\\s+" + NAME_WORD + ")?");
     private final String exact;
+    private final String chatForm;
     private final Set<String> first, last;
     final String query;
 
-    TelegramRecipient(String spoken, boolean inflect) {
+    TelegramRecipient(String spoken, boolean inflect) { this(spoken, inflect, false); }
+
+    static TelegramRecipient forChat(String spoken) { return new TelegramRecipient(spoken, false, true); }
+
+    private TelegramRecipient(String spoken, boolean inflect, boolean chat) {
         exact = spoken;
+        chatForm = chat ? normalizedChat(spoken) : null;
+        if (chat) {
+            first = last = null;
+            query = chatForm.startsWith("хайтек") ? "хайт" : chatForm.endsWith("+")
+                    ? chatForm.substring(0, chatForm.length() - 1).trim() : spoken;
+            return;
+        }
         if (!inflect || !NAME.matcher(spoken).matches()) {
             first = last = null;
             query = spoken;
@@ -31,6 +43,7 @@ final class TelegramRecipient {
     }
 
     boolean matches(String title) {
+        if (chatForm != null) return chatForm.equals(normalizedChat(title));
         if (first == null) return title.trim().equalsIgnoreCase(exact);
         String[] words = normalized(title).split(" ");
         return words.length == (last == null ? 1 : 2) && first.contains(words[0])
@@ -38,13 +51,18 @@ final class TelegramRecipient {
     }
 
     String visibleTitle(String label) {
-        if (first == null) return Order.searchTitle(exact, label) ? exact : null;
+        if (chatForm == null && first == null) return Order.searchTitle(exact, label) ? exact : null;
         String cleaned = label.trim();
         if (matches(cleaned)) return cleaned;
         int delimiter = cleaned.indexOf(", ");
         if (delimiter <= 0) return null;
         String title = cleaned.substring(0, delimiter);
         return matches(title) ? title : null;
+    }
+
+    private static String normalizedChat(String text) {
+        return normalized(text).replaceAll("\\s+плюс$", "+").replaceAll("\\s+\\+$", "+")
+                .replaceFirst("^хайтэк(?=\\W|$)", "хайтек");
     }
 
     private static String normalized(String text) {

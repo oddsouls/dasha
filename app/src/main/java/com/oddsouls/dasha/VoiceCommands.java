@@ -35,6 +35,7 @@ final class VoiceCommands {
     private String word;
     private String personality;
     private String rememberedPackage;
+    private TelegramNavigator.Cursor telegramCursor;
     private long retryAt;
     private int conversation = -1;
     private boolean running;
@@ -175,6 +176,7 @@ final class VoiceCommands {
                 markTelegramAfterDelivery = null;
             }
             rememberedPackage = null;
+            telegramCursor = null;
             refreshInstructions = true;
             id = null;
         }
@@ -314,6 +316,13 @@ final class VoiceCommands {
                 TelegramInbox.start(service, (report, success) -> complete(command, report, success),
                         mark -> markTelegramAfterDelivery = mark);
                 break;
+            case CHAT_OPEN:
+            case CHAT_FIRST:
+            case CHAT_PREVIOUS:
+            case CHAT_NEXT:
+            case CHAT_FIND:
+                navigateTelegram(command);
+                break;
             case CHAT_READ:
             case TELEGRAM_REPLY:
                 running = true;
@@ -361,6 +370,29 @@ final class VoiceCommands {
                 });
                 break;
         }
+    }
+
+    private void navigateTelegram(VoiceCommand command) {
+        if (command.app != null) telegramCursor = new TelegramNavigator.Cursor(command.app);
+        TelegramNavigator.Cursor cursor = telegramCursor;
+        if (cursor == null) {
+            complete(command, "Сначала скажите «Открой чат» и назовите переписку Telegram.", false);
+            return;
+        }
+        TelegramNavigator.Mode mode;
+        switch (command.tool) {
+            case CHAT_OPEN: mode = TelegramNavigator.Mode.OPEN; break;
+            case CHAT_FIRST: mode = TelegramNavigator.Mode.FIRST; break;
+            case CHAT_PREVIOUS: mode = TelegramNavigator.Mode.PREVIOUS; break;
+            case CHAT_NEXT: mode = TelegramNavigator.Mode.NEXT; break;
+            default: mode = TelegramNavigator.Mode.FIND; break;
+        }
+        running = true;
+        TelegramNavigator.start(service, cursor, mode, command.text, (report, success) -> {
+            if (success) rememberedPackage = CompanionFlow.TELEGRAM;
+            else if (command.app != null) telegramCursor = null;
+            complete(command, report, success);
+        });
     }
 
     private void complete(VoiceCommand command, String report, boolean success) {
