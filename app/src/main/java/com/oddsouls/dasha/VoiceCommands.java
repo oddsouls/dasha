@@ -11,6 +11,9 @@ final class VoiceCommands {
     private String id;
     private String result;
     private long previousQuestion;
+    private boolean receiptSeen;
+    private String lastSkip = "";
+    private int accepted;
     private String word;
     private String rememberedPackage;
     private long retryAt;
@@ -69,6 +72,7 @@ final class VoiceCommands {
             ResidentService.instructionsSubmitted();
         }
         id = token;
+        receiptSeen = false;
         result = null;
         initialized = true;
         refreshInstructions = false;
@@ -82,20 +86,29 @@ final class VoiceCommands {
         int width = screen.right - screen.left;
         if (width <= 0) return scan;
         for (AccessibilityNodeInfo node : ui.nodes) {
-            if (node.isEditable() || node.isClickable() || node.isPassword()
-                    || !"android.widget.TextView".contentEquals(WindowUi.text(node.getClassName()))) continue;
+            if (node.isEditable() || node.isPassword() || node.isClickable()) continue;
             CharSequence value = node.getText();
             if (value == null || value.length() == 0) continue;
             node.getBoundsInScreen(bounds);
             if (bounds.isEmpty() || bounds.bottom <= screen.top || bounds.top >= screen.bottom) continue;
             int left = (bounds.left - screen.left) * 100 / width;
             if (left < 18) continue;
-            AccessibilityNodeInfo bubble = node.getParent();
-            if (!ui.belongs(bubble) || !bubble.isLongClickable() || !bubble.isClickable()
-                    || bubble.isEditable() || !bubble.isVisibleToUser()) continue;
-            bubble.getBoundsInScreen(bounds);
-            if (bounds.left - screen.left < width / 6 || bounds.right - screen.left < width * 4 / 5) continue;
-            scan.observe(value.toString(), left, bounds.top, bubble.hashCode());
+            int right = (bounds.right - screen.left) * 100 / width;
+            int top = bounds.top;
+            boolean frame = false;
+            AccessibilityNodeInfo ancestor = node;
+            for (int i = 0; i < 5; i++) {
+                ancestor = ancestor.getParent();
+                if (ancestor == null || ancestor.isEditable()) break;
+                ancestor.getBoundsInScreen(bounds);
+                if (bounds.left - screen.left < width / 6) break;
+                if (ancestor.isLongClickable() && bounds.right - screen.left >= width * 4 / 5) {
+                    frame = true;
+                    break;
+                }
+            }
+            if (VoiceText.Scan.userPosition(left, right, frame))
+                scan.observe(value.toString().replace('\u00a0', ' ').trim(), left, top, node.hashCode());
         }
         return scan;
     }
@@ -143,9 +156,19 @@ final class VoiceCommands {
         }
         ResidentService.commandsScanned();
         VoiceText.Scan scan = scanCommands(ui);
-        VoiceCommand command = scan.request(word, id, previousQuestion);
-        if (scan.question() != 0 && command == null) previousQuestion = scan.question();
-        if (command != null && ui.belongs(service.getRootInActiveWindow())) {
+        receiptSeen |= scan.receiptVisible();
+        VoiceCommand command = scan.request(word, id, previousQuestion, receiptSeen);
+        if (command == null) {
+            if (scan.receiptVisible()) previousQuestion = scan.question();
+            if (!lastSkip.equals(scan.reason()) && (scan.reason().startsWith("Несколько")
+                    || scan.reason().startsWith("Не подтверждено") || scan.reason().startsWith("Видимая")))
+                ErrorLog.write(service, scan.reason());
+            lastSkip = scan.reason();
+            return scan.reason() + " · принято поручений — " + accepted;
+        }
+        if (ui.belongs(service.getRootInActiveWindow())) {
+            accepted++;
+            lastSkip = "";
             previousQuestion = scan.question();
             id = null;
             try {

@@ -78,6 +78,11 @@ final class VoiceText {
         private String phrase;
         private long identity;
         private boolean ambiguous;
+        private String reason = "";
+        static boolean userPosition(int left, int right, boolean frame) {
+            // Vivo's user text ends at 89% of the screen width, its bubble at 94%.
+            return left >= 18 && (frame || left >= 24 && right >= 86 && right <= 91);
+        }
         private int receiptY = Integer.MIN_VALUE;
 
         void observe(String text, int leftPercent, int y, int nodeId) {
@@ -94,11 +99,20 @@ final class VoiceText {
         }
 
         long question() { return identity; }
-        VoiceCommand request(String word, String id, long previous) {
-            if (ambiguous || identity == 0 || bottom <= receiptY || identity == previous) return null;
+        boolean receiptVisible() { return receiptY != Integer.MIN_VALUE; }
+        String reason() { return reason; }
+
+        VoiceCommand request(String word, String id, long previous, boolean ready) {
+            if (ambiguous) { reason = "Несколько текстов в одной реплике"; return null; }
+            if (identity == 0) { reason = "Справа нет видимой реплики пользователя"; return null; }
+            if (bottom <= receiptY) { reason = "Жду вопрос после ответа Даши"; return null; }
+            if (identity == previous) { reason = "Эту реплику уже проверили"; return null; }
             VoiceCommand command = read(word, phrase, id);
-            if (command != null && command.tool != null && command.tool.switchesApp() && receiptY == Integer.MIN_VALUE)
+            if (command == null) { reason = "Видимая реплика не соответствует поручению"; return null; }
+            if (command.tool != null && command.tool.switchesApp() && !ready && !receiptVisible()) {
+                reason = "Не подтверждено начало диалога. Переключение отменено";
                 return null;
+            }
             return command;
         }
     }

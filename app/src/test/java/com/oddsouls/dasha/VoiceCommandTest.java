@@ -52,18 +52,30 @@ public class VoiceCommandTest {
     @Test public void assistantRepliesAndOldUserTurnsAreIgnored() {
         VoiceText.Scan scan = new VoiceText.Scan();
         scan.observe("Открой Telegram", 6, 680, 3);
-        assertNull(scan.request("Даша", ID, 0));
+        assertNull(scan.request("Даша", ID, 0, false));
         scan.observe("Заряд?", 64, 466, 2);
-        assertEquals(VoiceCommand.Tool.BATTERY, scan.request("Даша", ID, 0).tool);
+        assertEquals(VoiceCommand.Tool.BATTERY, scan.request("Даша", ID, 0, false).tool);
         long old = scan.question();
-        assertNull(scan.request("Даша", ID, old));
+        assertNull(scan.request("Даша", ID, old, false));
         scan.observe("Результат Даши. 40 %.", 25, 800, 4);
-        assertNull(scan.request("Даша", ID, old));
+        assertNull(scan.request("Даша", ID, old, false));
         scan.observe("Спроси у Gemini: Привет", 25, 900, 5);
-        assertEquals(VoiceCommand.Tool.GEMINI, scan.request("Даша", ID, old).tool);
+        assertEquals(VoiceCommand.Tool.GEMINI, scan.request("Даша", ID, old, false).tool);
         VoiceText.Scan stale = new VoiceText.Scan();
         stale.observe("Отправь в Избранное: проба", 30, 1200, 6);
-        assertNull(stale.request("Даша", ID, 0));
+        assertNull(stale.request("Даша", ID, 0, false));
+    }
+
+    @Test public void keepsEvidenceOfSetupWhenItHasScrolledAway() {
+        assertTrue(VoiceText.Scan.userPosition(30, 89, false));
+        assertTrue(VoiceText.Scan.userPosition(62, 89, false));
+        assertFalse(VoiceText.Scan.userPosition(6, 94, true));
+        assertFalse(VoiceText.Scan.userPosition(19, 62, false));
+        VoiceText.Scan scan = new VoiceText.Scan();
+        scan.observe("Открой Telegram", 30, 483, 23);
+        assertNull(scan.request("Даша", ID, 0, false));
+        assertEquals(VoiceCommand.Tool.OPEN, scan.request("Даша", ID, 0, true).tool);
+        assertNull(scan.request("Даша", ID, scan.question(), true));
     }
 
     @Test public void preservePayloadAndOptionalTarget() {
