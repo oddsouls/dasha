@@ -22,6 +22,34 @@ final class ShotPicker {
         this.filename = filename;
     }
 
+    private boolean menu(WindowUi ui, String... names) {
+        AccessibilityNodeInfo label = null;
+        for (AccessibilityNodeInfo node : ui.nodes) {
+            if (node.isEditable()) continue;
+            for (String name : names) {
+                if (!name.equalsIgnoreCase(WindowUi.text(node.getText()))
+                        && !name.equalsIgnoreCase(WindowUi.text(node.getContentDescription()))) continue;
+                if (label != null && !label.equals(node)) return false;
+                label = node;
+            }
+        }
+        if (label == null || !VoiceLaunchService.unlocked(service) || !ui.belongs(label)
+                || !label.refresh() || !label.isVisibleToUser() || !label.isEnabled()) return false;
+        AccessibilityNodeInfo active = service.getRootInActiveWindow();
+        if (active == null || !ui.pkg.equals(WindowUi.text(active.getPackageName()))) return false;
+        if (!ui.belongs(active) && step != 1) return false;
+        android.graphics.Rect area = new android.graphics.Rect();
+        label.getBoundsInScreen(area);
+        if (area.isEmpty()) return false;
+        android.graphics.Path point = new android.graphics.Path();
+        point.moveTo(area.centerX(), area.centerY());
+        android.accessibilityservice.GestureDescription tap = new android.accessibilityservice.GestureDescription.Builder()
+                .addStroke(new android.accessibilityservice.GestureDescription.StrokeDescription(point, 0, 60)).build();
+        if (!service.dispatchGesture(tap, null, null)) return press(ui, names);
+        step++;
+        return true;
+    }
+
     private boolean press(WindowUi ui, String... names) {
         return press(ui, "", s -> {
             for (String name : names) if (name.equalsIgnoreCase(s)) return true;
@@ -87,7 +115,7 @@ final class ShotPicker {
             if (step == 3) {
                 if (ui.hasLabel(s -> "Phone storage".equals(s) || "Память телефона".equals(s) || "Внутренняя память".equals(s))) {
                     if (ui.nodes.stream().anyMatch(n -> WindowUi.text(n.getViewIdResourceName()).endsWith("/fileName"))) step++;
-                    else press(ui, "Phone storage", "Память телефона", "Внутренняя память");
+                    else menu(ui, "Phone storage", "Память телефона", "Внутренняя память");
                 }
                 return "Не найден раздел памяти телефона.";
             }
@@ -101,12 +129,22 @@ final class ShotPicker {
         }
         if (!VoiceLaunchService.CHAT.equals(ui.pkg)) return "Не удалось вернуться в ChatGPT.";
         if (step == 1) {
-            press(ui, "Files", "Файлы");
+            // The attachment sheet is a separate Compose window on Vivo.
+            if (ui.hasLabel(s -> "Camera".equals(s) || "Камера".equals(s))) menu(ui, "Files", "Файлы");
+            else for (android.view.accessibility.AccessibilityWindowInfo window : service.getWindows()) {
+                if (window.getType() != android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION
+                        || window.getId() == origin) continue;
+                AccessibilityNodeInfo root = window.getRoot();
+                if (root == null || !VoiceLaunchService.CHAT.equals(WindowUi.text(root.getPackageName()))) continue;
+                WindowUi sheet = new WindowUi(root);
+                if (!sheet.blocked && sheet.hasLabel(s -> "Camera".equals(s) || "Камера".equals(s))
+                        && menu(sheet, "Files", "Файлы")) break;
+            }
             return "В меню ChatGPT не найден пункт «Файлы».";
         }
         if (step == 2) {
             if (ui.hasLabel(s -> "Add files".equals(s) || "Добавить файлы".equals(s)))
-                press(ui, "Upload files", "Загрузить файлы");
+                menu(ui, "Upload files", "Загрузить файлы");
             return "ChatGPT не показал «Загрузить файлы».";
         }
         if (ui.id != origin) return "ChatGPT открыл другое окно.";

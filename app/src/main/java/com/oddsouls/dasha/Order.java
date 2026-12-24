@@ -55,6 +55,22 @@ final class Order {
         return telegram && label.trim().equalsIgnoreCase(name);
     }
 
+    static boolean searchTitle(String title, String value) {
+        if (title == null || title.trim().isEmpty() || value == null) return false;
+        String cleaned = value.trim();
+        int split = cleaned.indexOf(", ");
+        return cleaned.equalsIgnoreCase(title) || split > 0 && cleaned.substring(0, split).equalsIgnoreCase(title);
+    }
+
+    static boolean otherResults(String label) {
+        switch (label.trim().toLowerCase(Locale.ROOT)) {
+            case "global search": case "глобальный поиск": case "messages": case "сообщения":
+            case "recent": case "недавние": case "поиск по сообщениям": case "public posts":
+            case "публичные публикации": return true;
+            default: return false;
+        }
+    }
+
     boolean listItem(String description) {
         return title(description) || description.trim().toLowerCase(Locale.ROOT)
                 .startsWith(name.toLowerCase(Locale.ROOT) + ", ");

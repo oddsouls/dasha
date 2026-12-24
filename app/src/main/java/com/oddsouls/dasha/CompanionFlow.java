@@ -22,6 +22,7 @@ final class CompanionFlow implements Runnable {
     private final boolean readOnly;
     private final java.util.function.BiConsumer<String, Boolean> voiceResult;
     private final long deadline;
+    private TelegramSearch search;
     private boolean openedMenu, backedOut;
     private final ChargeExchange exchange = new ChargeExchange();
     private boolean selected, clicked, copying;
@@ -40,7 +41,7 @@ final class CompanionFlow implements Runnable {
         this.order = order;
         this.readOnly = readOnly;
         this.voiceResult = voiceResult;
-        deadline = SystemClock.elapsedRealtime() + (voiceResult == null ? 180_000 : 25_000);
+        deadline = SystemClock.elapsedRealtime() + (voiceResult == null || !order.telegram ? 180_000 : 25_000);
     }
 
     static boolean active() { return current != null; }
@@ -79,6 +80,24 @@ final class CompanionFlow implements Runnable {
         MAIN.postDelayed(current, 0);
     }
 
+    static void sendChat(VoiceLaunchService service, String chat, String text,
+                         java.util.function.BiConsumer<String, Boolean> result) {
+        Order order = new Order(true, chat, text);
+        if (CompanionPage.savedTitle(chat)) {
+            startSaved(service, text, result);
+            return;
+        }
+        if (current != null || ChargeBridge.current != null || !order.valid()
+                || !VoiceLaunchService.open(service, TELEGRAM)) {
+            result.accept("Не удалось начать поиск чата в Telegram.", false);
+            return;
+        }
+        current = new CompanionFlow(service, order, false, result);
+        current.search = new TelegramSearch(chat);
+        status = "Ищу чат Telegram";
+        MAIN.postDelayed(current, 0);
+    }
+
     static void askGemini(VoiceLaunchService service, String message,
                           java.util.function.BiConsumer<String, Boolean> result) {
         Order order = new Order(false, "", message);
@@ -89,6 +108,16 @@ final class CompanionFlow implements Runnable {
         }
         status = "Открываю Gemini";
         current = new CompanionFlow(service, order, false, result);
+        MAIN.postDelayed(current, 0);
+    }
+
+    static void readGemini(VoiceLaunchService service, java.util.function.BiConsumer<String, Boolean> result) {
+        if (current != null || ChargeBridge.current != null || !VoiceLaunchService.open(service, GEMINI)) {
+            result.accept("Не удалось открыть Gemini.", false);
+            return;
+        }
+        current = new CompanionFlow(service, new Order(false, "", ""), true, result);
+        status = "Читаю последний ответ Gemini";
         MAIN.postDelayed(current, 0);
     }
 
@@ -127,9 +156,10 @@ final class CompanionFlow implements Runnable {
         long now = SystemClock.elapsedRealtime();
         if (now >= deadline) {
             if (voiceResult != null && !order.telegram)
-                end(clicked ? "Gemini не показал ответ за 25 секунд. Повторно не отправляю." : "Не удалось ввести вопрос в Gemini.");
+                end(clicked || readOnly ? "За три минуты не удалось скопировать ответ Gemini. Повторно не отправляю." : "Не удалось ввести вопрос в Gemini.");
             else if (voiceResult != null)
                 end(clicked ? "Telegram принял нажатие «Отправить». Появление записи не подтверждено."
+                        : search != null ? "В Telegram не найден один местный чат с таким заголовком. Отправки не было."
                         : "Не удалось открыть «Избранное» через меню Telegram и отправить текст.");
             else end(clicked ? "Новый ответ за три минуты не найден. Повтора отправки не будет."
                     : "Время истекло. Проверьте открытый чат.");
@@ -149,7 +179,7 @@ final class CompanionFlow implements Runnable {
                 else if (window >= 0 && !clicked) end("Приложение изменилось. Проверьте черновик.");
             }
         } catch (RuntimeException error) { end("Окно изменилось. Проверьте чат. Повтора не будет."); }
-        if (current == this) MAIN.postDelayed(this, nextScroll != 0 ? 240 : exchange.pending() ? 350 : 1000);
+        if (current == this) MAIN.postDelayed(this, search != null && window < 0 ? 120 : nextScroll != 0 ? 240 : exchange.pending() ? 350 : 1000);
     }
 
     private void selectSaved(WindowUi ui, CompanionPage page) {
@@ -188,9 +218,14 @@ final class CompanionFlow implements Runnable {
             return;
         }
         if (!order.telegram && voiceResult != null && !AppEditor.geminiWindow(ui)) return;
-        CompanionPage page = voiceResult == null || !order.telegram ? new CompanionPage(ui, order, window >= 0 && exchange.pending())
+        CompanionPage page = voiceResult == null || !order.telegram || search != null ? new CompanionPage(ui, order, window >= 0 && exchange.pending())
                 : new CompanionPage(ui, order, window >= 0 && exchange.pending(), true, selected);
+        if (search != null && window < 0 && !search.ready(service, ui, page)) {
+            if (search.failure != null) end(search.failure);
+            return;
+        }
         if (!page.destination) {
+            if (clicked && voiceResult != null && order.telegram) return;
             if (window >= 0) {
                 if (order.telegram || exchange.pending())
                     end("Не удалось подтвердить чат. Проверьте его вручную.");
@@ -218,7 +253,7 @@ final class CompanionFlow implements Runnable {
             if (page.editor != null && AppEditor.contents(ui, page.editor).isEmpty()
                     && ui.hasLabel(label -> label.equals(order.message) || order.message.equals(ReplyTracker.message(label, true))
                             || label.startsWith(order.message + "\n") || label.startsWith(order.message + ",")))
-                end("Текст появился в «Избранном» Telegram.", true);
+                end(search == null ? "Текст появился в «Избранном» Telegram." : "Сообщение появилось в указанном чате Telegram.", true);
             return;
         }
         if (clicked || readOnly) {
@@ -232,6 +267,12 @@ final class CompanionFlow implements Runnable {
                 if (!ui.valid(service, copy)) {
                     status = "Ищу кнопку копирования под новым ответом Gemini.";
                     if (now >= nextScroll) {
+                        AccessibilityNodeInfo bottom = ui.button(s -> "Прокрутить вниз до конца чата".equalsIgnoreCase(s)
+                                || "Scroll to bottom".equalsIgnoreCase(s));
+                        if (ui.valid(service, bottom) && bottom.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                            nextScroll = now + 250;
+                            return;
+                        }
                         for (AccessibilityNodeInfo list : ui.nodes) {
                             if (!WindowUi.text(list.getViewIdResourceName()).endsWith("/assistant_robin_chat_history_list")
                                     || !ui.valid(service, list)) continue;

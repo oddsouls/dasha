@@ -6,7 +6,7 @@ android {
         applicationId 'com.oddsouls.dasha'
         minSdk 26
         targetSdk 35
-        versionCode 43
+        versionCode 44
         versionName versionCode.toString()
     }
     buildFeatures { buildConfig = true }

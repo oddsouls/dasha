@@ -220,18 +220,35 @@ final class VoiceCommands {
                 complete(command, stored ? "Предложения сохранены в меню Даши."
                         : "Список переполнен или недоступен. Предложения не сохранены.", stored);
                 break;
+            case GEMINI_REPLY:
+                running = true;
+                service.beginExternal(181_000);
+                CompanionFlow.readGemini(service, (report, success) -> {
+                    service.returnToChat(CompanionFlow.GEMINI);
+                    complete(command, report, success);
+                });
+                break;
             case GEMINI:
                 running = true;
-                service.beginExternal();
+                service.beginExternal(181_000);
                 CompanionFlow.askGemini(service, command.text, (report, success) -> {
                     service.returnToChat(CompanionFlow.GEMINI);
                     complete(command, report, success);
                 });
                 break;
+            case CHAT_SEND:
+                running = true;
+                service.beginExternal();
+                CompanionFlow.sendChat(service, command.app, command.text, (report, success) -> {
+                    service.returnToChat(CompanionFlow.TELEGRAM);
+                    complete(command, report, success);
+                });
+                break;
+            case CHAT_READ:
             case TELEGRAM_REPLY:
                 running = true;
                 service.beginExternal();
-                new TelegramCopy(service, (report, success) -> {
+                new TelegramCopy(service, command.app, (report, success) -> {
                     service.returnToChat(CompanionFlow.TELEGRAM);
                     complete(command, report, success);
                 });

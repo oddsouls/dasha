@@ -14,11 +14,19 @@ final class TelegramCopy implements Runnable {
     private final VoiceLaunchService service;
     private final BiConsumer<String, Boolean> result;
     private final long deadline = SystemClock.elapsedRealtime() + 8500;
+    private final TelegramSearch search;
+    private final String title;
     private String expected;
     private int window;
     private boolean reading;
 
     TelegramCopy(VoiceLaunchService service, BiConsumer<String, Boolean> result) {
+        this(service, null, result);
+    }
+
+    TelegramCopy(VoiceLaunchService service, String chat, BiConsumer<String, Boolean> result) {
+        title = chat == null ? null : CompanionPage.savedTitle(chat) ? "Saved Messages" : chat;
+        search = title == null ? null : new TelegramSearch(title);
         this.service = service;
         this.result = result;
         current = this;
@@ -50,7 +58,8 @@ final class TelegramCopy implements Runnable {
             return;
         }
         if (SystemClock.elapsedRealtime() >= deadline) {
-            end(expected == null ? "Откройте чат Telegram с видимым входящим ответом."
+            end(expected == null && search != null ? "Не нашла чат с указанным названием и доступным сообщением."
+                    : expected == null ? "Откройте чат Telegram с видимым входящим ответом."
                     : "Не удалось выделить одно сообщение и найти «Копировать» в верхней панели.", false);
             return;
         }
@@ -67,6 +76,13 @@ final class TelegramCopy implements Runnable {
     }
 
     private void select(WindowUi ui) {
+        if (search != null) {
+            CompanionPage page = new CompanionPage(ui,new Order(true,title,""),false);
+            if (!search.ready(service,ui,page)) {
+                if (search.failure != null) end(search.failure,false);
+                return;
+            }
+        }
         boolean saved = false, composer = false;
         Rect bounds = new Rect();
         for (AccessibilityNodeInfo node : ui.nodes) {
@@ -81,6 +97,7 @@ final class TelegramCopy implements Runnable {
         AccessibilityNodeInfo latest = null;
         int bottom = -1;
         String value = "";
+        boolean outgoing = false;
         for (AccessibilityNodeInfo node : ui.nodes) {
             AccessibilityNodeInfo parent = node.getParent();
             if (node.isEditable() || parent == null
@@ -88,14 +105,21 @@ final class TelegramCopy implements Runnable {
             node.getBoundsInScreen(bounds);
             String candidate = ReplyTracker.message(WindowUi.text(node.getText()), saved);
             if (candidate.isEmpty()) candidate = ReplyTracker.message(WindowUi.text(node.getContentDescription()), saved);
+            boolean own = saved;
+            if (candidate.isEmpty() && !saved && title != null) {
+                candidate = ReplyTracker.message(WindowUi.text(node.getText()), true);
+                if (candidate.isEmpty()) candidate = ReplyTracker.message(WindowUi.text(node.getContentDescription()), true);
+                own = true;
+            }
             if (candidate.isEmpty() || bounds.bottom <= bottom || bounds.bottom < ui.screen.height()/5) continue;
+            outgoing = own;
             value = candidate;
             latest = node;
             bottom = bounds.bottom;
         }
         if (!ui.valid(service, latest)) return;
-        if (!value.equals(ReplyTracker.message(WindowUi.text(latest.getText()), saved))
-                && !value.equals(ReplyTracker.message(WindowUi.text(latest.getContentDescription()), saved))) return;
+        if (!value.equals(ReplyTracker.message(WindowUi.text(latest.getText()), outgoing))
+                && !value.equals(ReplyTracker.message(WindowUi.text(latest.getContentDescription()), outgoing))) return;
         latest.getBoundsInScreen(bounds);
         int y = (Math.max(bounds.top, ui.screen.height()/5) + bounds.bottom) / 2;
         if (bounds.isEmpty() || y >= bounds.bottom - 5) return;
@@ -103,7 +127,7 @@ final class TelegramCopy implements Runnable {
         expected = value;
         if (latest.isLongClickable() && latest.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK)) return;
         Path point = new Path();
-        point.moveTo(bounds.left + bounds.width() * (saved ? 0.79f : 0.21f), y);
+        point.moveTo(bounds.left + bounds.width() * (outgoing ? 0.79f : 0.21f), y);
         GestureDescription gesture = new GestureDescription.Builder().addStroke(
                 new GestureDescription.StrokeDescription(point, 0, ViewConfiguration.getLongPressTimeout()+100)).build();
         if (!service.dispatchGesture(gesture, null, null)) end("Android отклонил долгое нажатие в Telegram.", false);

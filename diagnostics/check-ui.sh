@@ -79,6 +79,11 @@ cat > Sim.java <<'EOF'
 package com.oddsouls.dasha;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.os.SystemClock;
+class TelegramSearch {
+ String failure;
+ TelegramSearch(String name){}
+ boolean ready(VoiceLaunchService svc,WindowUi ui,CompanionPage page){return false;}
+}
 class ReplyClipboardActivity {
  static void read(VoiceLaunchService svc,long time,boolean telegram,String expected,java.util.function.Consumer<String> done){
   done.accept(expected);

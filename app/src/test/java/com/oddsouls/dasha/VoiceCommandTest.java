@@ -112,4 +112,23 @@ public class VoiceCommandTest {
         assertNotNull(read("OPEN").error);
         assertNotNull(read("TIME junk").error);
     }
+
+    @Test public void exactTelegramDestinationAndPayload() {
+        VoiceCommand c = spoken("Отправь в чат Семья текст Скоро буду");
+        assertEquals(VoiceCommand.Tool.CHAT_SEND, c.tool);
+        assertEquals("Семья", c.app);
+        assertEquals("Скоро буду", c.text);
+        c = spoken("Отправь в Telegram в чат «Тест семьи»: Привет, как дела?");
+        assertEquals("Тест семьи", c.app);
+        assertEquals("Привет, как дела?", c.text);
+        assertEquals("Семья", spoken("Прочитай последнее сообщение в чате Семья в Телеграмме.").app);
+        assertEquals(VoiceCommand.Tool.CHAT_READ, spoken("Прочитай последнее сообщение из чата Семья.").tool);
+        assertEquals(VoiceCommand.Tool.GEMINI_REPLY, spoken("Прочитай последний ответ Gemini").tool);
+        assertNull(spoken("Не отправь в чат Семья текст Стоп"));
+        assertNull(spoken("Отправь в чат Семья"));
+        assertFalse(Order.searchTitle("Семья","Семья друзей"));
+        assertTrue(Order.searchTitle("Семья","Семья, 3 участника"));
+        assertTrue(Order.otherResults("Global search"));
+        assertTrue(Order.otherResults("Сообщения"));
+    }
 }

@@ -151,12 +151,14 @@ public final class VoiceLaunchService extends AccessibilityService {
         }
     }
 
-    void beginExternal() {
+    void beginExternal() { beginExternal(26_000); }
+
+    void beginExternal(long timeout) {
         external = true;
         back.clear();
         ChargeBridge.MAIN.removeCallbacks(externalTimeout);
         // Fallback only for a lost callback. Normal actions return immediately.
-        ChargeBridge.MAIN.postDelayed(externalTimeout, 26_000);
+        ChargeBridge.MAIN.postDelayed(externalTimeout, timeout);
     }
 
     void endExternal() {

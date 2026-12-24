@@ -11,6 +11,13 @@ final class VoiceText {
     private static final String TG = "(?:telegram|телеграмм?)(?:е|а)?";
     private static final String GEM = "(?:gemini|джемини|джиминай|джеминай|гемини)";
     private static final int FLAGS = Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE;
+    private static final String CHAT = "(?:(?:в |из )?" + TG + " )?(?:в |из )?чат(?:е|а)? +";
+    private static final Pattern CHAT_READ = Pattern.compile(
+            "^(?:прочитай|покажи|получи|скопируй|зачитай) (?:последн(?:ий|ее|ие) )?(?:ответ|сообщени[ея]) "
+            + CHAT + "(.+?)(?: (?:в )?" + TG + ")?$", FLAGS);
+    private static final Pattern CHAT_SEND = Pattern.compile(
+            "^(?:отправь|пошли|напиши) (?:сообщение )?" + CHAT
+            + "(.+?)(?: (?:в )?" + TG + ")?(?:[:,] +| (?:текст|сообщение|с текстом)[:,]? +)(.+)$", FLAGS);
     private static final Pattern SAVE = Pattern.compile(
             "^(?:отправь|запиши|сохрани|пошли) (?:сообщение )?(?:в " + TG + " )?в [«\"]?избранное[»\"]?"
             + "(?: (?:в )?" + TG + ")?(?: (?:ровно )?(?:этот )?(?:текст|сообщение))?[:,]? +(.+)$", FLAGS);
@@ -43,7 +50,9 @@ final class VoiceText {
         String line = text.trim().replaceFirst("(?iu)^(?:" + Pattern.quote(word)
                 + "|даша|через дашу|попроси дашу|чат[ -]?джи[ -]?пи[ -]?ти|chatgpt)[,:!]?\\s+", "")
                 .replaceFirst("(?iu)^пожалуйста,?\\s+", "");
-        Matcher m = SAVE.matcher(line);
+        Matcher m = CHAT_SEND.matcher(line);
+        if (m.matches()) return named(id, payload(m.group(1)), payload(m.group(2)));
+        m = SAVE.matcher(line);
         if (m.matches()) return VoiceCommand.local(id, VoiceCommand.Tool.SAVED, null, payload(m.group(1)));
         m = GEMINI.matcher(line);
         if (m.matches()) return VoiceCommand.local(id, VoiceCommand.Tool.GEMINI, null, payload(m.group(1)));
@@ -52,6 +61,8 @@ final class VoiceText {
         if (line.matches("(?iu)^предложи инструмент[:,]? .+"))
             return VoiceCommand.local(id, VoiceCommand.Tool.SUGGEST, null, line.replaceFirst("(?iu)^предложи инструмент[:,]? +", ""));
         line = line.replaceFirst("[?!.…]+$", "").trim().replaceFirst("(?iu),? пожалуйста$", "");
+        m = CHAT_READ.matcher(line);
+        if (m.matches()) return named(id, payload(m.group(1)), null);
         m = OPEN.matcher(line);
         if (m.matches()) return VoiceCommand.local(id, VoiceCommand.Tool.OPEN, target(m.group(1)), null);
         m = SHOT.matcher(line);
@@ -60,7 +71,9 @@ final class VoiceText {
                 .replaceFirst("^(?:скажи|проверь|узнай|покажи|подскажи|измерь|назови|запроси)(?: мне)?[, ]+", "")
                 .replaceFirst("^(?:еще раз|снова|повторно) ", "");
         VoiceCommand.Tool tool;
-        if (q.matches("(?:(?:прочитай|скопируй|передай|зачитай|получи) )?(?:последн(?:ий|ее) )?(?:ответ|сообщение) (?:из |в |от )?" + TG))
+        if (q.matches("(?:прочитай|скопируй|покажи|получи|зачитай) (?:последний )?ответ (?:из |в |от )?" + GEM))
+            tool = VoiceCommand.Tool.GEMINI_REPLY;
+        else if (q.matches("(?:(?:прочитай|скопируй|передай|зачитай|получи) )?(?:последн(?:ий|ее) )?(?:ответ|сообщение) (?:из |в |от )?" + TG))
             tool = VoiceCommand.Tool.TELEGRAM_REPLY;
         else if (q.matches("(?:который (?:сейчас )?час|сколько (?:сейчас )?времени|какое (?:сейчас )?время|время)(?: (?:на телефоне|сейчас|в телефоне))?"))
             tool = VoiceCommand.Tool.TIME;
@@ -73,6 +86,13 @@ final class VoiceText {
         else if (q.matches("список команд(?: даши)?|что умеет даша")) return VoiceCommand.read("TOOLS D" + id, id);
         else return null;
         return VoiceCommand.local(id, tool, null, null);
+    }
+
+    private static VoiceCommand named(String id, String chat, String text) {
+        if (chat.isEmpty() || chat.length() > 100 || chat.contains(":") || chat.contains("«") || chat.contains("»")) return null;
+        if (text != null && ("Избранное".equalsIgnoreCase(chat) || "Saved Messages".equalsIgnoreCase(chat)))
+            return VoiceCommand.local(id, VoiceCommand.Tool.SAVED, null, text);
+        return VoiceCommand.local(id, text == null ? VoiceCommand.Tool.CHAT_READ : VoiceCommand.Tool.CHAT_SEND, chat, text);
     }
 
     static final class Scan {
