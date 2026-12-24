@@ -47,7 +47,7 @@ final class DeepSeekFlow implements Runnable {
     }
 
     static void changed(CharSequence pkg) {
-        if (current == null || pkg == null || !PACKAGE.contentEquals(pkg)
+        if (current == null || current.copying || pkg == null || !PACKAGE.contentEquals(pkg)
                 && !"com.android.filemanager".contentEquals(pkg)) return;
         ChargeBridge.MAIN.removeCallbacks(current);
         ChargeBridge.MAIN.post(current);
@@ -56,6 +56,7 @@ final class DeepSeekFlow implements Runnable {
     static void cancel() {
         if (current == null) return;
         ChargeBridge.MAIN.removeCallbacks(current);
+        if (current.copying) ReplyClipboardActivity.cancel();
         if (current.cleanup != null) current.cleanup.run();
         current = null;
     }
@@ -81,7 +82,7 @@ final class DeepSeekFlow implements Runnable {
     }
 
     private static boolean inside(AccessibilityNodeInfo node, AccessibilityNodeInfo parent) {
-        for (int i = 0; node != null && i < 10; i++, node = node.getParent())
+        for (int i = 0; node != null && i < 24; i++, node = node.getParent())
             if (node.equals(parent)) return true;
         return false;
     }
@@ -91,16 +92,18 @@ final class DeepSeekFlow implements Runnable {
     }
 
     @Override public void run() {
-        if (current != this || copying) return;
+        if (current != this) return;
         if (!ResidentService.automatic() || !VoiceLaunchService.unlocked(service)) {
             end(null, false);
             return;
         }
         long now = SystemClock.elapsedRealtime();
         if (now >= deadline) {
+            ErrorLog.write(service, stage);
             end(sent || question == null && filename == null ? null : stage, false);
             return;
         }
+        if (copying) return;
         try {
             AccessibilityNodeInfo root = service.getRootInActiveWindow();
             if (root != null) inspect(new WindowUi(root), now);
@@ -128,6 +131,7 @@ final class DeepSeekFlow implements Runnable {
         window = ui.id;
         boolean readOnly = question == null && filename == null;
         if (sent || readOnly) {
+            stage = "DeepSeek. Не получен готовый ответ с кнопкой копирования.";
             readAnswer(ui, now);
             return;
         }
@@ -145,7 +149,8 @@ final class DeepSeekFlow implements Runnable {
             if (filename != null && (filename.equals(WindowUi.text(n.getText())) || filename.equals(label))) named = true;
         }
         String contents = field == null ? "" : WindowUi.contents(field);
-        if ("Type a message".equals(contents) && find(ui, "chat_send") == null) contents = "";
+        if ("Type a message".equals(contents) && (picker != null || find(ui, "chat_send") == null))
+            contents = "";
         if (!written && !contents.isEmpty() || picker == null && (attachments > 0 || find(ui, "chat_send") != null && !written)) {
             end("В DeepSeek уже есть черновик или вложение. Оно сохранено.", false);
             return;
@@ -213,26 +218,35 @@ final class DeepSeekFlow implements Runnable {
         Rect bounds = new Rect();
         int bottom = Integer.MIN_VALUE;
         for (AccessibilityNodeInfo n : ui.nodes) {
-            if (!n.isLongClickable() || !list.equals(n.getParent())) continue;
+            if (n.equals(list) || !n.isLongClickable() || !inside(n, list)) continue;
             n.getBoundsInScreen(bounds);
             if (bounds.bottom > bottom) { row = n; bottom = bounds.bottom; }
         }
         if (row == null) return null;
         AccessibilityNodeInfo copy = null;
+        for (AccessibilityNodeInfo n : ui.nodes) {
+            if (!ReplyTracker.copyResponse(WindowUi.text(n.getContentDescription()))
+                    || !inside(n, row)) continue;
+            AccessibilityNodeInfo button = n;
+            while (button != null && !row.equals(button) && !button.isClickable()) button = button.getParent();
+            if (button == null || row.equals(button) || copy != null && !copy.equals(button)) return null;
+            copy = button;
+        }
+        if (copy == null) return null;
+        copy.getBoundsInScreen(bounds);
+        int controlsTop = bounds.top;
         String text = "";
         for (AccessibilityNodeInfo n : ui.nodes) {
-            if (!inside(n, row)) continue;
-            if (ReplyTracker.copyResponse(WindowUi.text(n.getContentDescription()))) {
-                AccessibilityNodeInfo button = n.isClickable() ? n : n.getParent();
-                if (copy != null || !inside(button, row)) return null;
-                copy = button;
-            }
-            if (row.equals(n.getParent()) && "android.widget.TextView".contentEquals(WindowUi.text(n.getClassName()))) {
-                String candidate = WindowUi.text(n.getText()).trim();
-                if (candidate.length() > text.length()) text = candidate;
-            }
+            if (!"android.widget.TextView".contentEquals(WindowUi.text(n.getClassName()))
+                    || !inside(n, row)) continue;
+            n.getBoundsInScreen(bounds);
+            if (bounds.isEmpty() || bounds.bottom > controlsTop) continue;
+            String candidate = WindowUi.text(n.getText()).trim();
+            // The collapsible thinking header sits above the reply and is absent from Copy.
+            if (candidate.startsWith("Thought for ") || candidate.startsWith("Thinking for ")) continue;
+            if (candidate.length() > text.length()) text = candidate;
         }
-        return copy == null || text.isEmpty() ? null : new Answer(copy, text);
+        return text.isEmpty() ? null : new Answer(copy, text);
     }
 
     private void readAnswer(WindowUi ui, long now) {
@@ -255,10 +269,17 @@ final class DeepSeekFlow implements Runnable {
         long since = System.currentTimeMillis();
         if (!click(ui, a.button)) { end("DeepSeek не разрешил копирование.", false); return; }
         copying = true;
+        stage = "DeepSeek. Android не подтвердил чтение буфера обмена.";
+        deadline = now + 4000;
+        service.beginExternal(5000);
+        ChargeBridge.MAIN.removeCallbacks(this);
+        ChargeBridge.MAIN.postDelayed(this, 4000);
         ReplyClipboardActivity.read(service, since, false, a.text, value -> {
             if (current != this) return;
-            if (value == null) end("Буфер обмена не совпал с ответом DeepSeek.", false);
-            else end("Ответ DeepSeek. " + value, true);
+            if (value == null) {
+                ErrorLog.write(service, "DeepSeek. Буфер обмена не совпал с последним ответом.");
+                end(null, false);
+            } else end("Ответ DeepSeek. " + value, true);
         });
     }
 }

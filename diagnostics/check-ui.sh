@@ -5,6 +5,7 @@ set -eu
 src="$PWD/app/src/main/java/com/oddsouls/dasha"
 work="$(mktemp -d)"
 trap 'rm -rf -- "$work"' EXIT
+
 cd "$work"
 mkdir -p android/{graphics,os,view/accessibility,widget} androidx/annotation
 cat > android/graphics/Rect.java <<'EOF'
@@ -12,6 +13,7 @@ package android.graphics;
 public class Rect {
  public int left,top,right,bottom;
  public boolean isEmpty(){return right<=left||bottom<=top;}
+ public String flattenToString(){return lScreen();} public String lScreen(){return left+","+top+","+right+","+bottom;}
  public int width(){return right-left;} public boolean contains(int x,int y){return x>=left&&x<=right&&y>=top&&y<=bottom;} public int height(){return bottom-top;} public int centerX(){return (left+right)/2;}
  public int centerY(){return (top+bottom)/2;}
 }
@@ -45,6 +47,8 @@ public class AccessibilityNodeInfo {
  public AccessibilityNodeInfo add(AccessibilityNodeInfo n){n.parent=this;children.add(n);return n;}
  public AccessibilityNodeInfo(String desc,boolean edit,int l,int t,int r,int b){this.desc=desc;this.editable=edit;this.l=l;this.t=t;this.r=r;this.b=b;}
  public AccessibilityNodeInfo(){this(null,false,0,0,1216,2640);}
+ public boolean isLongClickable(){return "bubble".equals(resource);}
+ public boolean isScrollable(){return false;}
  public boolean isEnabled(){return true;}
  public boolean isVisibleToUser(){return true;}
  public boolean isFocused(){return editable;}
@@ -82,13 +86,16 @@ cat > Sim.java <<'EOF'
 package com.oddsouls.dasha;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.os.SystemClock;
+class ErrorLog { static void write(Object service, String message) {} }
 class ReplyClipboardActivity {
+ static void cancel() {}
  static void read(VoiceLaunchService svc,long time,boolean telegram,String expected,java.util.function.Consumer<String> done){
   done.accept(expected);
  }
 }
 class CompanionActivity { static void preview(Object c,Order o){} static void show(Object c){} }
 class VoiceLaunchService extends android.content.Context {
+ java.util.List<android.view.accessibility.AccessibilityWindowInfo> getWindows(){return java.util.Collections.emptyList();}
  void beginExternal(long timeout){}
  static final String CHAT = "com.openai.chatgpt";
  static VoiceLaunchService instance; int taps; public boolean dispatchGesture(Object g,Object cb,Object h){taps++;return true;}
@@ -99,7 +106,12 @@ class VoiceLaunchService extends android.content.Context {
  AccessibilityNodeInfo root=new AccessibilityNodeInfo();
  AccessibilityNodeInfo getRootInActiveWindow(){return root;}
 }
+class ResidentService { static boolean automatic(){return true;} }
 class ChargeBridge{
+ static Runnable pending;
+ void post(Runnable r){pending=r;}
+ void postDelayed(Runnable r,long delay){pending=r;}
+
  static ChargeSession current;
  static ChargeTreeReader tree;
  static ChargeBridge MAIN=new ChargeBridge();
@@ -114,6 +126,81 @@ class ChargeBridge{
  }
 }
 class Sim {
+ static void attachments() throws Exception {
+   var svc=new VoiceLaunchService();
+   var root=svc.root;
+   AccessibilityNodeInfo.pkg="com.android.filemanager";
+   String name="000-Dasha-Test-6703.pdf";
+   var picker=ShotPicker.downloads(svc,name);
+   add(root,"id/title",100).text="Phone storage";
+   var dl=add(root,"id/fileName",200);dl.text="Download";dl.clickable=true;
+   picker.advance(new WindowUi(root));
+   picker.advance(new WindowUi(root));
+   assert dl.clicks==1;
+   root.children.clear();
+   add(root,"id/header",100).text="Download";
+   var foreign=add(root,"id/fileName",200);foreign.text="foreign.pdf";foreign.clickable=true;
+   picker.advance(new WindowUi(root)); assert foreign.clicks==0;
+   var exact=add(root,"id/fileName",310);exact.text=name;exact.clickable=true;
+   picker.advance(new WindowUi(root));assert exact.clicks==1;
+   var done=add(root,"id/bt_finish",500);done.desc="Done";done.clickable=true;
+   var hint=add(root,"id/tv_hint",550);hint.text="51.96 KB in total (2/100)";
+   picker.advance(new WindowUi(root));assert done.clicks==0;
+   hint.text="25.98 KB in total (1/100)";
+   picker.advance(new WindowUi(root));assert done.clicks==1 && picker.selected();
+   AccessibilityNodeInfo.pkg=VoiceLaunchService.CHAT;
+   for(boolean file:new boolean[]{false,true}){
+      root.children.clear();
+      var p=new ShotPicker(svc,3705,name,file);
+      var step=ShotPicker.class.getDeclaredField("step");step.setAccessible(true);step.setInt(p,7);
+      var send=add(root,"send",300);send.desc="Send Message";send.clickable=true;
+      var edit=add(root,"question",290);edit.editable=true;
+      add(root,"voice",130).desc="Turn microphone on";
+      var att=add(root,"attachment",200);att.desc="Remove";
+      if(file){p.advance(new WindowUi(root));assert send.clicks==0;add(root,"filename",210).text=name;}
+      for(int i=0;i<5;i++)p.advance(new WindowUi(root));
+      assert send.clicks==1 && p.sent() && edit.writes==(file?0:1);
+      root.children.remove(att);assert p.advance(new WindowUi(root))==null;
+   }
+   System.out.println("Picker: rejects other files and multiple selection, one send per captioned screenshot and PDF: OK");
+ }
+
+ static AccessibilityNodeInfo add(AccessibilityNodeInfo parent,String tag,int y){
+  var node=parent.add(new AccessibilityNodeInfo(null,false,50,y,1160,y+100));
+  node.resource=tag;return node;
+ }
+ static String answer;
+ static void deep() {
+  VoiceLaunchService svc=new VoiceLaunchService();
+  AccessibilityNodeInfo.pkg=DeepSeekFlow.PACKAGE;
+  var list=add(svc.root,"chat_message_list",0);
+  var old=add(list,"bubble",10);add(old,"text",25).text="Старый";
+  var oldButton=add(old,"old",130);oldButton.clickable=true;add(oldButton,"child",130).desc="Copy";
+  var bar=add(svc.root,"chat_input_bar",2023);
+  var field=add(bar,"editor",2100);field.editable=true;field.text="Type a message";
+  DeepSeekFlow.start(svc,"про новости",null,(m,ok)->answer=m);
+  ChargeBridge.pending.run();
+  assert field.text.equals("про новости") && field.writes==1;
+  var send=add(bar,"chat_send",2400);send.clickable=true;
+  ChargeBridge.pending.run(); assert send.clicks==1;
+  for(int i=0;i<8;i++)ChargeBridge.pending.run();
+  assert send.clicks==1 && oldButton.clicks==0;
+  bar.children.remove(send);field.text="";ChargeBridge.pending.run();
+  assert oldButton.clicks==0 && answer==null;
+  var mine=add(list,"bubble",550);add(mine,"text",555).text="про новости";ChargeBridge.pending.run();
+  assert oldButton.clicks==0 && answer==null;
+  var reply=add(add(list,"layout",740),"bubble",750);
+  add(reply,"thought",750).text="Thought for 2 seconds";
+  add(add(reply,"content",755),"text",760).text="Новый ответ";
+  ChargeBridge.pending.run();
+  assert answer==null;
+  var btn=add(reply,"button",890);btn.clickable=true;add(add(btn,"icon",890),"label",891).desc="Copy";ChargeBridge.pending.run();
+  assert answer.equals("Ответ DeepSeek. Новый ответ") && oldButton.clicks==0 && btn.clicks==1;
+  field.text="Черновик";DeepSeekFlow.start(svc,"Привет",null,(m,ok)->answer=m);
+  ChargeBridge.pending.run();assert field.text.equals("Черновик") && answer.contains("черновик");
+  System.out.println("DeepSeek exact text, one click, stale reply blocked, verified Copy, draft preserved: OK");
+ }
+
  static void testVoiceDraft(VoiceLaunchService svc,boolean telegram,boolean edited) {
   AccessibilityNodeInfo.pkg=telegram?CompanionFlow.TELEGRAM:"com.google.android.googlequicksearchbox";
   var root=svc.root=new AccessibilityNodeInfo();
@@ -184,6 +271,7 @@ class Sim {
  }
 
  public static void main(String[] args) {
+ try { attachments(); } catch(Exception e){throw new RuntimeException(e);} deep(); AccessibilityNodeInfo.pkg=VoiceLaunchService.CHAT;
   VoiceLaunchService svc=new VoiceLaunchService();
   AccessibilityNodeInfo home=svc.root;
   AccessibilityNodeInfo top=home.add(new AccessibilityNodeInfo(null,false,978,175,1146,343));
@@ -305,5 +393,6 @@ class Sim {
  }
 }
 EOF
-javac -encoding UTF-8 -d . $(find android androidx -name '*.java') Sim.java "$src"/{TelegramSearch,AppEditor,ChargeMarker,ChargeSession,ChargeExchange,ChargeTreeReader,Order,ReplyTracker,CompanionFlow,CompanionPage,WindowUi,VoicePolicy}.java
+echo 'package android.view.accessibility; public class AccessibilityWindowInfo { public static int TYPE_APPLICATION=1;public int getType(){return 1;} public int getId(){return 0;} public AccessibilityNodeInfo getRoot(){return null;} }' >android/view/accessibility/AccessibilityWindowInfo.java
+javac -encoding UTF-8 -d . $(find android androidx -name '*.java') Sim.java "$src"/{ShotPicker,DeepSeekFlow,TelegramSearch,AppEditor,ChargeMarker,ChargeSession,ChargeExchange,ChargeTreeReader,Order,ReplyTracker,CompanionFlow,CompanionPage,WindowUi,VoicePolicy}.java
 java -ea -cp . com.oddsouls.dasha.Sim
