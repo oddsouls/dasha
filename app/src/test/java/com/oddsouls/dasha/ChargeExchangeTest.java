@@ -5,6 +5,16 @@ import static org.junit.Assert.*;
 import static com.oddsouls.dasha.ChargeExchange.Step.*;
 
 public class ChargeExchangeTest {
+    @Test public void composeAddsOnlyOneTrailingSpaceOnVivo() {
+        String setup = "Dasha phone bridge. " + "Выход ".repeat(600);
+        assertTrue(ChargeExchange.sameDraft(setup, setup));
+        assertTrue(ChargeExchange.sameDraft(setup, setup + " "));
+        assertFalse(ChargeExchange.sameDraft(setup, setup + "  "));
+        assertFalse(ChargeExchange.sameDraft(setup, setup + " конец"));
+        assertFalse(ChargeExchange.sameDraft(setup, " " + setup));
+        assertFalse(ChargeExchange.sameDraft(setup, setup.substring(0, setup.length()-1)));
+    }
+
     @Test public void vivoPlaceholderAndVoiceComposerShareBounds() {
         // The Ask ChatGPT hint is a sibling, Message is a child.
         int hintX = (245 + 726) / 2, hintY = (2350 + 2426) / 2;

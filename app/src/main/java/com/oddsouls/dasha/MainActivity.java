@@ -16,7 +16,8 @@ public final class MainActivity extends Activity {
     static final String LAST_ASSISTANT_TIME = "lastAssistantTime";
     static final int REQUEST_NOTIFICATIONS = 17;
     private static boolean choosing;
-    static boolean choosing() { return choosing || SettingsActivity.showing() || ControlTileService.choosing(); }
+    static boolean controlsVisible() { return choosing || SettingsActivity.showing(); }
+    static boolean choosing() { return controlsVisible() || ControlTileService.choosing(); }
 
     private ControlCards cards;
     private boolean settingsOpened;

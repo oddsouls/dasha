@@ -35,6 +35,10 @@ public final class ResidentService extends Service {
     private int scans, instructionCount;
     private long instructionAt;
 
+    static boolean periodicCheck(Context context) {
+        return context.getSharedPreferences("voice", MODE_PRIVATE).getBoolean("periodicCheck", false);
+    }
+
     static String commandWord(Context context) {
         return context.getSharedPreferences("voice", MODE_PRIVATE).getString("word", VoiceText.DEFAULT_WORD);
     }

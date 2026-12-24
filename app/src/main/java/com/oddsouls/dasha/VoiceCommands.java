@@ -31,6 +31,8 @@ final class VoiceCommands {
     private long previousQuestion;
     private boolean receiptSeen;
     private String lastSkip = "";
+    private final VoiceHeartbeat heartbeat = new VoiceHeartbeat();
+    private Set<Integer> oldProbes = java.util.Collections.emptySet();
     private int accepted;
     private String word;
     private String personality;
@@ -51,8 +53,55 @@ final class VoiceCommands {
     }
 
     void refreshInstructions() {
+        pauseHeartbeat();
         refreshInstructions = true;
         retryAt = 0;
+    }
+
+    void pauseHeartbeat() {
+        heartbeat.reset();
+        oldProbes = java.util.Collections.emptySet();
+    }
+
+    String monitorVoice(WindowUi ui, boolean busy, long now) {
+        if (!ResidentService.automatic() || !ResidentService.periodicCheck(service) || !setupSent(ui.id)
+                || running || result != null || id == null || postedTelegramReply != null
+                || ui.has(VoicePolicy::muted) || ui.blocked) {
+            pauseHeartbeat();
+            return null;
+        }
+        VoiceHeartbeat.Transcript transcript = new VoiceHeartbeat.Transcript(oldProbes);
+        if (heartbeat.waiting()) {
+            android.graphics.Rect bounds = new android.graphics.Rect();
+            for (AccessibilityNodeInfo n : ui.nodes) {
+                if (n.isEditable() || n.isClickable() || n.isPassword() || n.getText() == null) continue;
+                n.getBoundsInScreen(bounds);
+                if (bounds.isEmpty() || bounds.bottom <= ui.screen.top || bounds.top >= ui.screen.bottom) continue;
+                int left = (bounds.left - ui.screen.left) * 100 / Math.max(1, ui.screen.width());
+                transcript.observe(n.getText().toString().trim(), left, bounds.top, n.hashCode());
+            }
+        }
+        switch (heartbeat.check(ui.id, now, busy, transcript)) {
+            case SEND:
+                long token = heartbeat.token();
+                if (!ui.belongs(service.getRootInActiveWindow())) {
+                    pauseHeartbeat();
+                    return null;
+                }
+                oldProbes = scanCommands(ui, VoiceHeartbeat.QUESTION).replyNodes();
+                ChargeBridge.voiceReply(service, ui.id, VoiceHeartbeat.QUESTION, sent -> {
+                    heartbeat.submitted(token, SystemClock.elapsedRealtime(), sent);
+                    ResidentService.checkNow();
+                });
+                return "Проверяю связь голосового чата";
+            case RESTART:
+                service.restartSilentVoice(ui.id);
+                return "Перезапускаю голосовой ChatGPT после проверки связи";
+            case WAIT:
+                return "Жду текстовый ответ на проверку связи";
+            default:
+                return null;
+        }
     }
 
     private void updatePreferences() {
@@ -78,7 +127,7 @@ final class VoiceCommands {
         for (AccessibilityNodeInfo node : ui.nodes) {
             if (!node.isEditable() || !node.isEnabled()) continue;
             String value = WindowUi.contents(node);
-            if (!setup().equals(value)) continue;
+            if (!ChargeExchange.sameDraft(setup(), value)) continue;
             if (draft != null) return false;
             draft = value;
             token = UUID.randomUUID().toString().substring(0, 8);

@@ -156,7 +156,7 @@ final class ChargeTreeReader implements Runnable {
                 break;
             case SEND:
                 boolean sameEditor = valid(page.editor) && page.editor.isEditable()
-                        && expected.contentEquals(contents(page.editor));
+                        && ChargeExchange.sameDraft(expected, contents(page.editor));
                 boolean clicked = false;
                 if (sameEditor && WindowUi.imeSend(page.editor)) {
                     clicked = page.editor.performAction(android.R.id.accessibilityActionImeEnter);
@@ -164,7 +164,7 @@ final class ChargeTreeReader implements Runnable {
                         && valid(page.label) && (ChargeExchange.sendLabel(page.label.getContentDescription())
                             || ChargeExchange.sendLabel(page.label.getText()))
                         && page.send.equals(page.buttonFor(page.label)) && valid(page.editor)
-                        && expected.contentEquals(contents(page.editor))) {
+                        && ChargeExchange.sameDraft(expected, contents(page.editor))) {
                     clicked = page.send.performAction(AccessibilityNodeInfo.ACTION_CLICK);
                 }
                 if (session.kind == ChargeSession.Kind.RELAY) {
@@ -278,7 +278,7 @@ final class ChargeTreeReader implements Runnable {
             ChargeExchange.Editors<AccessibilityNodeInfo> candidates = new ChargeExchange.Editors<>();
             for (AccessibilityNodeInfo field : fields) {
                 // A filled field loses its hint. Only our exact pending text can identify it then.
-                boolean named = exchange.pending() ? expected.contentEquals(contents(field))
+                boolean named = exchange.pending() ? ChargeExchange.sameDraft(expected, contents(field))
                         : isMessageField(field);
                 candidates.add(field, named);
             }

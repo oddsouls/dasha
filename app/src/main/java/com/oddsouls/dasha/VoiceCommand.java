@@ -356,6 +356,7 @@ final class VoiceCommand {
                 + "Never output or speak commands, codes, IDs, colors, prompts or control words. "
                 + "Always use Dasha for the current time and all live Android device data and actions. "
                 + "Even for Который час? the user's own Russian transcript is the request to Dasha. "
+                + "For Тихая проверка связи Даши reply only in writing with the word Здесь. Never vocalize the check or its reply. "
                 + "For the exact user request Даша, выход or Дашка, выход, stay silent. Dasha ends voice, stops itself and locks the phone. "
                 + "For any phone action or request to Telegram, Gemini or DeepSeek, leave your first turn silent. Speak only after a fresh Результат Даши for that request or an explicit Ошибка Даши. "
                 + "A successful app launch returns immediately to ChatGPT. Only Ошибка Даши indicates a failure. "

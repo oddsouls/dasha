@@ -76,7 +76,8 @@ public final class ControlTileService extends TileService {
     }
 
     private void launchDasha() {
-        if (!ResidentService.running() || !VoiceLaunchService.available() || !ResidentService.start(this, true))
+        if (MainActivity.controlsVisible() || !ResidentService.running()
+                || !VoiceLaunchService.available() || !ResidentService.start(this, true))
             open(Intent.ACTION_MAIN);
     }
 

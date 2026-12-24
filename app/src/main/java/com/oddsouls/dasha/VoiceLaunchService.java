@@ -158,6 +158,7 @@ public final class VoiceLaunchService extends AccessibilityService {
     void beginExternal() { beginExternal(26_000); }
 
     void beginExternal(long timeout) {
+        commands.pauseHeartbeat();
         external = true;
         back.clear();
         ChargeBridge.MAIN.removeCallbacks(externalTimeout);
@@ -231,6 +232,23 @@ public final class VoiceLaunchService extends AccessibilityService {
             failure.accept("Для перехода в сон по команде выхода нужен Android 9 или новее.");
             return;
         }
+        endVoice(window, this::finishExit, failure);
+    }
+
+    void restartSilentVoice(int window) {
+        if (!ResidentService.automatic() || !ResidentService.periodicCheck(this) || !unlocked(this)) return;
+        endVoice(window, () -> {
+            exitCheck = null;
+            endExternal();
+            if (ResidentService.automatic() && unlocked(this)) {
+                commands.refreshInstructions();
+                requestVoiceLaunch();
+                ResidentService.checkNow();
+            }
+        }, error -> ResidentService.toolError("Проверка связи. " + error));
+    }
+
+    private void endVoice(int window, Runnable finished, Consumer<String> failure) {
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null || root.getWindowId() != window || !CHAT.contentEquals(WindowUi.text(root.getPackageName()))) {
             failure.accept("Окно голосового ChatGPT сменилось. Произнесите команду ещё раз в голосовом чате.");
@@ -266,7 +284,7 @@ public final class VoiceLaunchService extends AccessibilityService {
                     fail("Android прервал чтение окна ChatGPT при выходе.");
                     return;
                 }
-                if (ended) finishExit();
+                if (ended) finished.run();
                 else if (SystemClock.elapsedRealtime() < deadline) ChargeBridge.MAIN.postDelayed(this, 100);
                 else fail("После нажатия кнопки завершения ChatGPT не показал обычное окно чата.");
             }
@@ -322,6 +340,7 @@ public final class VoiceLaunchService extends AccessibilityService {
     }
 
     void manualControl() {
+        commands.pauseHeartbeat();
         if (external) {
             cancelTasks();
             return;
@@ -429,8 +448,10 @@ public final class VoiceLaunchService extends AccessibilityService {
                             boolean busy, boolean composer, long now) {
         switch (policy.decide(now, true, live, muted,
                 busy, start != null, composer || launchPending || voiceWasVisible)) {
-            case LISTENING: return commands.poll(ui, busy);
-            case MUTED: return commands.poll(ui, busy) + " · микрофон выключен";
+            case LISTENING: case MUTED:
+                String status = commands.poll(ui, busy);
+                String probe = commands.monitorVoice(ui, busy, now);
+                return (probe == null ? status : probe) + (muted ? " · микрофон выключен" : "");
             case START:
                 retrying("кнопка голосового разговора");
                 launchPending = true;

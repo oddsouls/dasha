@@ -75,6 +75,14 @@ final class ChargeExchange {
         return true;
     }
 
+    // Vivo's Compose editor appends one space to Accessibility writes. Preserve every other edit.
+    static boolean sameDraft(String expected, CharSequence shown) {
+        if (shown == null || expected == null || expected.isEmpty()) return false;
+        int length = expected.length();
+        return expected.contentEquals(shown) || shown.length() == length + 1
+                && shown.charAt(length) == ' ' && expected.contentEquals(shown.subSequence(0, length));
+    }
+
     Step next(int windowId, long now, boolean reply, boolean matchingCode, boolean composer,
               CharSequence existing, String expected, boolean sendButton) {
         if (window >= 0 && windowId != window) return Step.STOP;
@@ -85,7 +93,7 @@ final class ChargeExchange {
                 return Step.MANUAL;
             }
             if (!composer || existing == null || existing.length() == 0) return Step.WAIT;
-            if (!expected.contentEquals(existing)) {
+            if (!sameDraft(expected, existing)) {
                 pending = false;
                 return Step.DRAFT;
             }

@@ -35,6 +35,15 @@ public final class SettingsActivity extends Activity {
             panel.button("Добавить плитку в шторку", this::addControlTile);
         disclosure(panel, "Управление из шторки", panel.text("В шторке Android откройте редактирование быстрых настроек и добавьте плитку «Даша». Коснитесь её и выберите «Даша» или «Я». В развёрнутом уведомлении Даши для этого есть кнопка «Даша / Я»."));
         panel.addView(new AccessibilityControl(this, this::refresh));
+        android.widget.CheckBox probe = new android.widget.CheckBox(this);
+        probe.setText("Периодически проверять голосовой чат ChatGPT");
+        probe.setChecked(ResidentService.periodicCheck(this));
+        probe.setOnCheckedChangeListener((button, checked) -> {
+            getSharedPreferences("voice", MODE_PRIVATE).edit().putBoolean("periodicCheck", checked).apply();
+            ResidentService.checkNow();
+        });
+        panel.addView(probe);
+        disclosure(panel, "Как работает проверка", panel.text("Раз в минуту Даша просит голосовой ChatGPT ответить только текстом. Если ответа на экране нет 20 секунд, Даша перезапускает голос. Проверка приостанавливается в ручном режиме и при отключённом микрофоне. Она видна в истории и расходует лимит ChatGPT. Звуком управляет ChatGPT."));
         addPersonality(panel, state);
         addCommandWord(panel);
         status = panel.text("");
@@ -147,9 +156,10 @@ public final class SettingsActivity extends Activity {
     private void refresh() {
         if (!showing || status == null || toggle == null || log == null) return;
         status.removeCallbacks(tick);
-        status.setText(ResidentService.details());
+        if (status.isShown()) status.setText(ResidentService.details());
         log.refresh();
-        toggle.setText(ResidentService.running() ? "Остановить контроль" : "Включить контроль");
+        String action = ResidentService.running() ? "Остановить контроль" : "Включить контроль";
+        if (!action.contentEquals(toggle.getText())) toggle.setText(action);
         status.postDelayed(tick, 750);
     }
 
