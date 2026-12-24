@@ -1,0 +1,136 @@
+package com.oddsouls.dasha;
+
+import android.os.SystemClock;
+import android.view.accessibility.AccessibilityNodeInfo;
+import java.util.function.Predicate;
+
+/** Vivo picker. All decisions use labels or view IDs, never the first file or a fixed tap. */
+final class ShotPicker {
+    private static final String MANAGER = "com.android.filemanager";
+    private final VoiceLaunchService service;
+    private final int origin;
+    private final String filename;
+    private int step, scrolls;
+    private long scrollAt;
+    private int managerWindow = -1;
+    private String previousRows;
+    private int unchanged;
+
+    ShotPicker(VoiceLaunchService service, int origin, String filename) {
+        this.service = service;
+        this.origin = origin;
+        this.filename = filename;
+    }
+
+    private boolean press(WindowUi ui, String... names) {
+        return press(ui, "", s -> {
+            for (String name : names) if (name.equalsIgnoreCase(s)) return true;
+            return false;
+        });
+    }
+
+    private boolean press(WindowUi ui, String resource, Predicate<String> match) {
+        AccessibilityNodeInfo target = null;
+        for (AccessibilityNodeInfo node : ui.nodes) {
+            if (node.isEditable() || !WindowUi.text(node.getViewIdResourceName()).endsWith(resource)) continue;
+            if (!match.test(WindowUi.text(node.getText())) && !match.test(WindowUi.text(node.getContentDescription()))) continue;
+            AccessibilityNodeInfo button = node;
+            for (int i = 0; i < 4 && button != null && !button.isClickable(); i++) button = button.getParent();
+            if (button == null || !button.isClickable() || !ui.belongs(button)) continue;
+            if (target != null && !target.equals(button)) return false;
+            target = button;
+        }
+        if (!ui.valid(service, target) || !target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return false;
+        step++;
+        previousRows = null;
+        unchanged = scrolls = 0;
+        scrollAt = 0;
+        return true;
+    }
+
+    private void file(WindowUi ui, String name) {
+        if (SystemClock.elapsedRealtime() < scrollAt) return;
+        if (press(ui, "/fileName", name::equals)) return;
+        StringBuilder rows = new StringBuilder();
+        AccessibilityNodeInfo list = null;
+        for (AccessibilityNodeInfo n : ui.nodes) {
+            String id = WindowUi.text(n.getViewIdResourceName());
+            if (id.endsWith("/pull_recycler_view")) list = n;
+            if (id.endsWith("/fileName")) rows.append(WindowUi.text(n.getText()).hashCode()).append(',');
+        }
+        if (rows.length() == 0 || !ui.valid(service, list) || scrolls >= 24) return;
+        String page = rows.toString();
+        unchanged = page.equals(previousRows) ? unchanged + 1 : 0;
+        if (unchanged > 1) return;
+        previousRows = page;
+        scrolls++;
+        scrollAt = SystemClock.elapsedRealtime() + 210;
+        list.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD);
+    }
+
+    boolean sent() { return step == 8; }
+
+    String advance(WindowUi ui) {
+        if (ui.blocked) return ui.blockReason;
+        if (step >= 3 && step <= 6) {
+            if (!MANAGER.equals(ui.pkg)) return "Не открылся системный выбор файлов Vivo.";
+            if (step < 6) managerWindow = ui.id;
+            if (managerWindow != ui.id) return "Окно выбора файла сменилось.";
+            boolean selected = ui.hasLabel(s -> s.matches(".*\\(1/[1-9][0-9]*\\)\\s*$"));
+            if (step == 6) {
+                if (selected && ui.hasLabel(filename::equals))
+                    press(ui, "/bt_finish", s -> "Done".equals(s) || "Готово".equals(s));
+                return "Не удалось подтвердить выбор одного снимка.";
+            }
+            if (selected || ui.hasLabel(s -> s.matches(".*\\([1-9][0-9]*/[1-9][0-9]*\\)\\s*$")))
+                return "В окне уже выбраны файлы.";
+            if (step == 3) {
+                if (ui.hasLabel(s -> "Phone storage".equals(s) || "Память телефона".equals(s) || "Внутренняя память".equals(s))) {
+                    if (ui.nodes.stream().anyMatch(n -> WindowUi.text(n.getViewIdResourceName()).endsWith("/fileName"))) step++;
+                    else press(ui, "Phone storage", "Память телефона", "Внутренняя память");
+                }
+                return "Не найден раздел памяти телефона.";
+            }
+            if (step == 4) {
+                if (ui.hasLabel(filename::equals)) step++;
+                else file(ui, "Download");
+                return "Не найден каталог Download.";
+            }
+            if (ui.hasLabel(s -> "Download".equals(s) || "Загрузки".equals(s))) file(ui, filename);
+            return "В Загрузках не найден снимок с ожидаемым именем.";
+        }
+        if (!VoiceLaunchService.CHAT.equals(ui.pkg)) return "Не удалось вернуться в ChatGPT.";
+        if (step == 1) {
+            press(ui, "Files", "Файлы");
+            return "В меню ChatGPT не найден пункт «Файлы».";
+        }
+        if (step == 2) {
+            if (ui.hasLabel(s -> "Add files".equals(s) || "Добавить файлы".equals(s)))
+                press(ui, "Upload files", "Загрузить файлы");
+            return "ChatGPT не показал «Загрузить файлы».";
+        }
+        if (ui.id != origin) return "ChatGPT открыл другое окно.";
+        int files = 0;
+        for (AccessibilityNodeInfo n : ui.nodes)
+            if (VoicePolicy.attachment(WindowUi.text(n.getContentDescription()))
+                    || VoicePolicy.attachment(WindowUi.text(n.getText()))) files++;
+        boolean voice = ui.has(VoicePolicy::active) || ui.has(VoicePolicy::muted);
+        if (sent()) return files == 0 && voice ? null : "Отправка запрошена, подтверждения пока нет. Повтора не будет.";
+        if (ui.draft || ui.generating) return "Поле ChatGPT занято.";
+        if (step == 0) {
+            if (!voice || files != 0) return "Не видно исходного голосового режима с пустым полем.";
+            press(ui, "Attachment", "Вложение", "Прикрепить");
+            return "Не открывается меню вложений.";
+        }
+        // Opening the keyboard replaces the microphone controls with the send button.
+        if (files != 1 || !ui.hasLabel(s -> "toggle focus mode".equalsIgnoreCase(s)
+                || "Переключить режим фокусировки".equalsIgnoreCase(s)) && !voice)
+            return "Не удалось подтвердить одно вложение в исходном голосовом чате.";
+        AccessibilityNodeInfo send = ui.button(ChargeExchange::sendLabel);
+        if (!ui.valid(service, send)) return "Снимок выбран. Жду доступную кнопку отправки.";
+        step++;
+        if (!send.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            throw new IllegalStateException("Send rejected");
+        return "Не удалось подтвердить отправку снимка.";
+    }
+}

@@ -42,6 +42,24 @@ final class CompanionPage {
         return title(WindowUi.text(header.getText()), WindowUi.text(header.getContentDescription()));
     }
 
+    AccessibilityNodeInfo copyButton() {
+        Rect bounds = new Rect();
+        AccessibilityNodeInfo found = null;
+        int closest = Integer.MAX_VALUE;
+        for (AccessibilityNodeInfo node : ui.nodes) {
+            if (node.isEditable() || !node.isEnabled() || !node.isClickable()) continue;
+            if (!ReplyTracker.copyResponse(WindowUi.text(node.getContentDescription()))
+                    && !ReplyTracker.copyResponse(WindowUi.text(node.getText()))
+                    && !WindowUi.text(node.getViewIdResourceName()).endsWith("/assistant_robin_message_content_actions_options_copy_content")) continue;
+            node.getBoundsInScreen(bounds);
+            if (bounds.centerY() > latestY && bounds.centerY() < closest) {
+                closest = bounds.centerY();
+                found = node;
+            }
+        }
+        return found;
+    }
+
     private void findResponseAboveCopy() {
         Rect bounds = new Rect();
         int copyY = -1;

@@ -379,8 +379,9 @@ public final class VoiceLaunchService extends AccessibilityService {
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
         VoiceAppAction.changed(event.getPackageName());
         CompanionFlow.changed(event.getPackageName());
+        if (CompanionFlow.TELEGRAM.equals(String.valueOf(event.getPackageName()))) TelegramCopy.changed();
+        if (android.os.Build.VERSION.SDK_INT >= 34) WindowShot.chatChanged();
         if (CHAT.equals(String.valueOf(event.getPackageName()))) {
-            if (android.os.Build.VERSION.SDK_INT >= 34) WindowShot.chatChanged();
             if (ChargeBridge.tree != null) ChargeBridge.tree.changed();
             if (recovering()) ResidentService.checkNow();
             else ResidentService.chatChanged();
@@ -394,6 +395,8 @@ public final class VoiceLaunchService extends AccessibilityService {
     }
     void cancelTasks() {
         VoiceAppAction.cancel();
+        TelegramCopy.cancel();
+        ReplyClipboardActivity.cancel();
         if (android.os.Build.VERSION.SDK_INT >= 34) WindowShot.cancel();
         ShotProvider.discard();
         ChargeBridge.finishTest(this, "Управление приложениями остановлено.");

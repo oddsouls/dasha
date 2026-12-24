@@ -210,6 +210,7 @@ public final class ResidentService extends Service {
     @SuppressWarnings("deprecation")
     @Override public void onCreate() {
         super.onCreate();
+        if (android.os.Build.VERSION.SDK_INT >= 34) ShotDownload.cleanOld(this);
         current = this;
         last = "Ручной режим · слежу за датчиками";
         getSystemService(NotificationManager.class).createNotificationChannel(

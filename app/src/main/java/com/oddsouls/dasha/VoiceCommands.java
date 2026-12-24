@@ -228,6 +228,14 @@ final class VoiceCommands {
                     complete(command, report, success);
                 });
                 break;
+            case TELEGRAM_REPLY:
+                running = true;
+                service.beginExternal();
+                new TelegramCopy(service, (report, success) -> {
+                    service.returnToChat(CompanionFlow.TELEGRAM);
+                    complete(command, report, success);
+                });
+                break;
             case SAVED:
                 running = true;
                 service.beginExternal();

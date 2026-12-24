@@ -23,6 +23,25 @@ final class ReplyTracker {
         return m.find() ? value.substring(0, m.start()).trim() : "";
     }
 
+    static String message(String text, boolean saved) {
+        String tag = saved ? "sent|отправлено" : "received|получено|принято";
+        Matcher metadata = Pattern.compile("(?iu)[\\s,]+(?:" + tag
+                + ")(?: (?:at|в|сегодня в|today at))?\\s+\\d{1,2}:\\d{2}(?: [ap]m)?(?:, [^\\n]{1,60})?\\s*$").matcher(text);
+        if (metadata.find()) return text.substring(0, metadata.start()).trim();
+        return saved ? "" : telegram(text);
+    }
+
+    static boolean sameReply(String visible, String copied, boolean telegram) {
+        if (visible == null || copied == null || copied.trim().isEmpty() || visible.trim().isEmpty()) return false;
+        String expected = visible.trim().replace("\r\n", "\n");
+        String actual = copied.trim().replace("\r\n", "\n");
+        if (telegram) return actual.equals(expected);
+        String clean = actual.replaceAll("[\\s\\p{Z}*_#~\u0060]+", "");
+        String fragment = expected.replaceAll("[\\s\\p{Z}*_#~\u0060]+", "");
+        return actual.equals(expected) || !fragment.isEmpty() && (clean.equals(fragment)
+                || fragment.length() >= 24 && clean.contains(fragment));
+    }
+
     static boolean geminiLabel(String value) {
         String s = value.toLowerCase(Locale.ROOT);
         return s.startsWith("ask gemini") || s.startsWith("enter a prompt")
@@ -31,7 +50,8 @@ final class ReplyTracker {
     }
 
     static boolean copyResponse(String label) {
-        return "Copy response".equalsIgnoreCase(label) || "Копировать ответ".equalsIgnoreCase(label)
+        return "Скопировать".equalsIgnoreCase(label) || "Copy".equalsIgnoreCase(label)
+                || "Copy response".equalsIgnoreCase(label) || "Копировать ответ".equalsIgnoreCase(label)
                 || "Скопировать ответ".equalsIgnoreCase(label) || "Copy text".equalsIgnoreCase(label)
                 || "Копировать текст".equalsIgnoreCase(label);
     }

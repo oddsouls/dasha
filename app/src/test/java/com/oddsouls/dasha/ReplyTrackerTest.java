@@ -30,4 +30,24 @@ public class ReplyTrackerTest {
         assertTrue(ReplyTracker.geminiResponse("pkg:id/response_text", ""));
         assertFalse(ReplyTracker.geminiResponse("pkg:id/query", ""));
     }
+
+    @Test public void copiedMessagesKeepLongContentAndRejectOldClipboard() {
+        String body = "Старт " + new String(new char[4096]).replace('\0','я') + "\nСередина\nКонец";
+        assertEquals(body, ReplyTracker.message(body + " Sent at 06:58, Seen", true));
+        assertEquals(body, ReplyTracker.message(body + " Received at 06:58", false));
+        assertEquals("", ReplyTracker.message(body + " Sent at 06:58, Seen", false));
+        assertTrue(ReplyTracker.sameReply(body, body, true));
+        assertFalse(ReplyTracker.sameReply(body, body.substring(0, 100), true));
+        assertFalse(ReplyTracker.sameReply(body, "предыдущий ответ", false));
+        assertTrue(ReplyTracker.sameReply(body, "**" + body + "**", false));
+        assertTrue(ReplyTracker.sameReply(body.substring(100), body, false));
+    }
+
+    @Test public void voiceTelegramReadIsExplicit() {
+        assertEquals(VoiceCommand.Tool.TELEGRAM_REPLY,
+                VoiceText.read("Даша","Прочитай последний ответ в Телеграмме.", "a").tool);
+        assertEquals(VoiceCommand.Tool.TELEGRAM_REPLY,
+                VoiceText.read("Даша","Скопируй последнее сообщение из Telegram", "b").tool);
+        assertNull(VoiceText.read("Даша","Не читай ответ в Telegram","c"));
+    }
 }

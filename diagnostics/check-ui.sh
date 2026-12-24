@@ -35,7 +35,7 @@ import android.os.Bundle;
 import android.graphics.Rect;
 import java.util.ArrayList;
 public class AccessibilityNodeInfo {
- public static final int ACTION_CLICK=1,ACTION_FOCUS=2,ACTION_SET_TEXT=3;
+ public static final int ACTION_CLICK=1,ACTION_FOCUS=2,ACTION_SET_TEXT=3,ACTION_SCROLL_FORWARD=4;
  public static final String ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE="txt";
  public String desc, text;
  public boolean editable, clickable, password;
@@ -79,6 +79,11 @@ cat > Sim.java <<'EOF'
 package com.oddsouls.dasha;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.os.SystemClock;
+class ReplyClipboardActivity {
+ static void read(VoiceLaunchService svc,long time,boolean telegram,String expected,java.util.function.Consumer<String> done){
+  done.accept(expected);
+ }
+}
 class CompanionActivity { static void preview(Object c,Order o){} static void show(Object c){} }
 class VoiceLaunchService extends android.content.Context {
  static final String CHAT = "com.openai.chatgpt";
@@ -126,7 +131,7 @@ class Sim {
   send.clickable=true;
   field.text="Черновик";
   android.os.Handler.task.run();
-  assert field.writes==1 && field.text.isEmpty() && send.clicks==0;
+  assert field.writes==1 && field.text.equals("Тест") && send.clicks==0;
   if(edited){
    field.text="Новая реплика";
    android.os.Handler.task.run();
@@ -135,13 +140,11 @@ class Sim {
    return;
   }
   android.os.Handler.task.run();
-  assert field.writes==2 && field.text.equals("Тест") && send.clicks==0;
-  android.os.Handler.task.run();
   assert send.clicks==1;
   field.text="";
   var response=root.add(new AccessibilityNodeInfo("",false,100,1250,900,1380));
   response.text=telegram?"Тест":"Готово";
-  if(!telegram)root.add(new AccessibilityNodeInfo("Copy response",false,100,1500,250,1600));
+  if(!telegram)root.add(new AccessibilityNodeInfo("Скопировать",false,100,1500,250,1600)).clickable=true;
   android.os.Handler.task.run();
   if(!telegram){SystemClock.now+=2200;android.os.Handler.task.run();}
   assert result[0] && send.clicks==1 && !CompanionFlow.active();
@@ -263,7 +266,7 @@ class Sim {
    testVoiceDraft(svc,telegram,false);
    testVoiceDraft(svc,telegram,true);
   }
-  System.out.println("OK: voice request, Saved Messages and Gemini, verified draft removal before single send");
+  System.out.println("OK: voice request, Saved Messages and Gemini, verified draft replacement before single send");
  }
 }
 EOF

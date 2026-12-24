@@ -19,12 +19,13 @@ final class WindowShot {
     private final int origin;
     private final BiConsumer<String, Boolean> result;
     private String pkg;
-    private String attachment;
+    private ShotPicker picker;
+    private ShotDownload download;
     private long attachmentDeadline;
     private final Runnable submitTask = this::submit;
 
     static void chatChanged() {
-        if (current == null || current.attachment == null) return;
+        if (current == null || current.picker == null) return;
         ChargeBridge.MAIN.removeCallbacks(current.submitTask);
         ChargeBridge.MAIN.post(current.submitTask);
     }
@@ -42,6 +43,7 @@ final class WindowShot {
 
     static void cancel() {
         if (current != null) {
+            if (current.download != null) current.download.delete();
             ChargeBridge.MAIN.removeCallbacks(current.timeout);
             ChargeBridge.MAIN.removeCallbacks(current.submitTask);
         }
@@ -200,17 +202,26 @@ final class WindowShot {
                 fail("Канал занят другим поручением. Повторите после его завершения.");
                 return;
             }
+            if (result != null) {
+                download = new ShotDownload(service);
+                download.create(bytes, ok -> {
+                    if (!active()) return;
+                    if (!ok) { fail("Не удалось создать временный JPEG в Загрузках."); return; }
+                    picker = new ShotPicker(service, origin, download.name);
+                    stage = "Вложение в голосовом чате";
+                    attachmentDeadline = android.os.SystemClock.elapsedRealtime() + 12500;
+                    if (!VoiceLaunchService.open(service, VoiceLaunchService.CHAT)) { fail("ChatGPT недоступен."); return; }
+                    chatChanged();
+                });
+                return;
+            }
             Uri uri = ShotProvider.offer(bytes);
             Intent share = new Intent(Intent.ACTION_SEND).setPackage(VoiceLaunchService.CHAT)
                     .setType("image/jpeg").putExtra(Intent.EXTRA_STREAM, uri)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
             share.setClipData(ClipData.newRawUri("Даша", uri));
             service.startActivity(share);
-            if (result == null) { cancel(); return; }
-            stage = "Проверка вложения в ChatGPT";
-            attachment = uri.getLastPathSegment();
-            attachmentDeadline = android.os.SystemClock.elapsedRealtime() + 6000;
-            chatChanged();
+            cancel();
         } catch (RuntimeException unavailable) {
             fail("Не удалось передать изображение (" + unavailable.getClass().getSimpleName()
                     + "). Проверьте, открывает ли ChatGPT изображения через меню «Поделиться».");
@@ -220,47 +231,18 @@ final class WindowShot {
     private void submit() {
         if (!active()) return;
         try {
-            String reason = checkAttachment(attachment);
-            if (reason == null) return;
+            AccessibilityNodeInfo root = service.getRootInActiveWindow();
+            String reason = root == null ? "Окно приложения недоступно." : picker.advance(new WindowUi(root));
+            if (reason == null) {
+                cancel();
+                result.accept("Снимок отправлен в этот чат. Расскажите, что видно на изображении.", true);
+                return;
+            }
             if (android.os.SystemClock.elapsedRealtime() >= attachmentDeadline) fail(reason);
-            else ChargeBridge.MAIN.postDelayed(submitTask, 200);
+            else ChargeBridge.MAIN.postDelayed(submitTask, 125);
         } catch (RuntimeException error) {
             fail("Не удалось проверить отправку (" + error.getClass().getSimpleName() + "). Проверьте чат вручную.");
         }
     }
 
-    private String checkAttachment(String filename) {
-        AccessibilityNodeInfo root = service.getRootInActiveWindow();
-        if (root == null || !VoiceLaunchService.CHAT.equals(String.valueOf(root.getPackageName())))
-            return "После создания снимка ChatGPT не вышел на передний план. Вернитесь в голосовой чат.";
-        if (root.getWindowId() != origin)
-            return "ChatGPT открыл другое окно. Даша не нажимала отправку. Проверьте вложение и вернитесь в исходный чат.";
-        WindowUi ui = new WindowUi(root);
-        if (ui.blocked) return ui.blockReason;
-        if (!ui.has(VoicePolicy::active) && !ui.has(VoicePolicy::muted))
-            return "Исходный голосовой режим не виден. Проверьте разговор и вложение вручную.";
-        if (ui.draft) return "В поле сообщения есть черновик. Даша оставила его без изменений.";
-        if (ui.generating) return "ChatGPT ещё отвечает. Проверьте вложение после окончания ответа.";
-        if (!ui.hasLabel(label -> filename.equals(label)
-                || (VoicePolicy.attachment(label) && label.endsWith(filename))))
-            return ui.hasLabel(VoicePolicy::attachment)
-                    ? "Вложение видно, но ChatGPT не показал имя снимка. Проверьте его и отправьте вручную."
-                    : "Снимок создан, но ChatGPT не показал вложение. Проверьте поле сообщения.";
-        int attachments = 0;
-        for (AccessibilityNodeInfo node : ui.nodes) {
-            if (VoicePolicy.attachment(WindowUi.text(node.getContentDescription()))
-                    || VoicePolicy.attachment(WindowUi.text(node.getText()))) attachments++;
-        }
-        if (attachments != 1) return "Не удалось подтвердить единственное вложение. Проверьте файлы вручную.";
-        AccessibilityNodeInfo send = ui.button(ChargeExchange::sendLabel);
-        if (!ui.valid(service, send) || !send.isClickable())
-            return "Снимок найден, но нет однозначной доступной кнопки отправки. Проверьте загрузку и отправьте вручную.";
-        if (!send.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-            fail("ChatGPT отклонил нажатие кнопки отправки. Проверьте вложение вручную.");
-        } else {
-            cancel();
-            result.accept("Даша нажала отправку снимка. Получение не подтверждено. Проверьте, видите ли вы изображение.", true);
-        }
-        return null;
-    }
 }

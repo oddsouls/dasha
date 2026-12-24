@@ -19,6 +19,9 @@
     </queries>
     <application android:label="Даша" android:icon="@drawable/dasha_icon"
         android:allowBackup="false" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <activity android:name=".ReplyClipboardActivity" android:exported="false"
+            android:excludeFromRecents="true" android:taskAffinity="com.oddsouls.dasha.clip"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
         <activity android:name=".ChargeActivity" android:label="@string/charge_shortcut" android:exported="false"/>
         <activity android:name=".CompanionActivity" android:exported="false"/>
         <activity android:name=".ToolSuggestionsActivity" android:exported="false"/>

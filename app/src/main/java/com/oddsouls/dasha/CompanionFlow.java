@@ -22,9 +22,10 @@ final class CompanionFlow implements Runnable {
     private final boolean readOnly;
     private final java.util.function.BiConsumer<String, Boolean> voiceResult;
     private final long deadline;
-    private boolean openedMenu, backedOut, clearing;
+    private boolean openedMenu, backedOut;
     private final ChargeExchange exchange = new ChargeExchange();
-    private boolean selected, clicked;
+    private boolean selected, clicked, copying;
+    private long nextScroll;
     private ReplyTracker tracker;
     private int window = -1;
     private String pkg;
@@ -134,6 +135,10 @@ final class CompanionFlow implements Runnable {
                     : "Время истекло. Проверьте открытый чат.");
             return;
         }
+        if (copying) {
+            MAIN.postDelayed(this, 250);
+            return;
+        }
         try {
             AccessibilityNodeInfo root = service.getRootInActiveWindow();
             if (root != null) {
@@ -144,7 +149,7 @@ final class CompanionFlow implements Runnable {
                 else if (window >= 0 && !clicked) end("Приложение изменилось. Проверьте черновик.");
             }
         } catch (RuntimeException error) { end("Окно изменилось. Проверьте чат. Повтора не будет."); }
-        if (current == this) MAIN.postDelayed(this, exchange.pending() ? 350 : 1000);
+        if (current == this) MAIN.postDelayed(this, nextScroll != 0 ? 240 : exchange.pending() ? 350 : 1000);
     }
 
     private void selectSaved(WindowUi ui, CompanionPage page) {
@@ -210,9 +215,9 @@ final class CompanionFlow implements Runnable {
             tracker = new ReplyTracker(readOnly ? "" : page.response, readOnly ? "" : order.message);
         }
         if (voiceResult != null && order.telegram && clicked) {
-            if (page.editor != null && WindowUi.contents(page.editor).isEmpty()
-                    && ui.hasLabel(label -> label.equals(order.message) || label.startsWith(order.message + "\n")
-                            || label.startsWith(order.message + ",")))
+            if (page.editor != null && AppEditor.contents(ui, page.editor).isEmpty()
+                    && ui.hasLabel(label -> label.equals(order.message) || order.message.equals(ReplyTracker.message(label, true))
+                            || label.startsWith(order.message + "\n") || label.startsWith(order.message + ",")))
                 end("Текст появился в «Избранном» Telegram.", true);
             return;
         }
@@ -223,7 +228,32 @@ final class CompanionFlow implements Runnable {
                 return;
             }
             if (voiceResult != null) {
-                end("Ответ Gemini. " + result, true);
+                AccessibilityNodeInfo copy = page.copyButton();
+                if (!ui.valid(service, copy)) {
+                    status = "Ищу кнопку копирования под новым ответом Gemini.";
+                    if (now >= nextScroll) {
+                        for (AccessibilityNodeInfo list : ui.nodes) {
+                            if (!WindowUi.text(list.getViewIdResourceName()).endsWith("/assistant_robin_chat_history_list")
+                                    || !ui.valid(service, list)) continue;
+                            nextScroll = now + 240;
+                            list.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD);
+                            break;
+                        }
+                    }
+                    return;
+                }
+                long since = System.currentTimeMillis();
+                if (!copy.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                    end("Gemini отклонил нажатие «Скопировать».");
+                    return;
+                }
+                copying = true;
+                status = "Проверяю ответ Gemini в буфере обмена.";
+                ReplyClipboardActivity.read(service, since, false, result, value -> {
+                    if (current != this) return;
+                    if (value == null) end("Не удалось подтвердить новый ответ Gemini в буфере. Передача отменена.");
+                    else end("Ответ Gemini. " + value, true);
+                });
                 return;
             }
             reply = result;
@@ -240,21 +270,14 @@ final class CompanionFlow implements Runnable {
             return;
         }
         String existing = AppEditor.contents(ui, editor);
-        if (voiceResult != null && !exchange.pending() && !existing.isEmpty()) {
-            if (clearing || !page.stillSelected(service) || !AppEditor.clear(service, ui, editor, existing)) {
-                end("Не удалось подтвердить очистку черновика. Отправки не было.");
-                return;
-            }
-            clearing = true;
-            status = "Проверяю очистку черновика";
-            return;
-        }
+        boolean replace = voiceResult != null && !exchange.pending() && AppEditor.canReplace(ui, editor);
         AccessibilityNodeInfo send = ui.button(ChargeExchange::sendLabel);
         ChargeExchange.Step step = exchange.next(ui.id, now, false, false, true,
-                existing, order.message, send != null);
+                replace ? "" : existing, order.message, send != null);
         switch (step) {
             case WRITE:
-                if (!page.stillSelected(service) || !ui.valid(service, editor) || !AppEditor.contents(ui, editor).isEmpty()) {
+                if (!page.stillSelected(service) || !ui.valid(service, editor) || !existing.equals(AppEditor.contents(ui, editor))
+                        || (replace && !AppEditor.canReplace(ui, editor))) {
                     end("Ввод отменён. Проверьте поле сообщения.");
                     return;
                 }
@@ -283,7 +306,7 @@ final class CompanionFlow implements Runnable {
                 end("Кнопка не найдена. Проверьте черновик и отправьте вручную.");
                 break;
             case DRAFT: case STOP:
-                end("Другой текст или окно. Черновик сохранён.");
+                end("Содержимое поля или окно изменилось. Отправки не было.");
                 break;
             default: break;
         }

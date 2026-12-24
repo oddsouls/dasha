@@ -1,6 +1,5 @@
 package com.oddsouls.dasha;
 
-import android.os.Bundle;
 import android.view.accessibility.AccessibilityNodeInfo;
 import java.util.Locale;
 
@@ -34,15 +33,18 @@ final class AppEditor {
 
     static String contents(WindowUi ui, AccessibilityNodeInfo field) {
         String value = WindowUi.contents(field);
-        if (gemini(ui.pkg) && geminiField(field) && ReplyTracker.geminiLabel(value)) return "";
+        if (gemini(ui.pkg) && geminiField(field) && ReplyTracker.geminiLabel(value)
+                && value.length() < 32 && !field.isFocused()) return "";
+        if (CompanionFlow.TELEGRAM.equals(ui.pkg) && ChargeExchange.messageLabel(value)
+                && ui.has(s -> "Record voice message".equalsIgnoreCase(s)
+                        || "Записать голосовое сообщение".equalsIgnoreCase(s))
+                && !ui.has(ChargeExchange::sendLabel)) return "";
         return value;
     }
 
-    static boolean clear(VoiceLaunchService service, WindowUi ui, AccessibilityNodeInfo editor, String draft) {
-        if (!ui.valid(service, editor) || !editor.isEditable() || !messageField(ui, editor)
-                || draft.isEmpty() || !draft.equals(contents(ui, editor))) return false;
-        Bundle args = new Bundle();
-        args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "");
-        return editor.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
+    // ACTION_SET_TEXT replaces the whole draft in one edit. Some keyboards ignore an empty edit.
+    static boolean canReplace(WindowUi ui, AccessibilityNodeInfo editor) {
+        return (CompanionFlow.TELEGRAM.equals(ui.pkg) || gemini(ui.pkg))
+                && messageField(ui, editor);
     }
 }

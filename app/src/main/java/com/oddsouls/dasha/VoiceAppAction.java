@@ -19,7 +19,7 @@ final class VoiceAppAction implements Runnable {
     private final ForegroundCheck foreground;
     private final long deadline = SystemClock.elapsedRealtime() + 10_000;
     private int observedWindow = -1;
-    private boolean written, clearing;
+    private boolean written;
     private static VoiceAppAction pending;
 
     static void cancel() {
@@ -81,7 +81,7 @@ final class VoiceAppAction implements Runnable {
     private void finish(String message) { finish(message, false); }
 
     private void finish(String message, boolean success) {
-        result.accept(pkg + " · " + message, success);
+        result.accept(message, success);
     }
 
     @Override public void run() {
@@ -120,7 +120,7 @@ final class VoiceAppAction implements Runnable {
                 }
                 observedWindow = root.getWindowId();
                 if (mode == Mode.OPEN) {
-                    finish("Окно приложения было на переднем плане. Даша запомнила приложение для следующих команд и возвращается в чат.", true);
+                    finish("Даша открыла приложение, запомнила его и вернулась в голосовой чат.", true);
                     return;
                 }
             }
@@ -179,14 +179,12 @@ final class VoiceAppAction implements Runnable {
                     : "Приложение не подтвердило введённый текст.", confirmed);
             return;
         }
-        if (!contents.isEmpty()) {
-            if (clearing) {
-                finish("Поле не подтвердило очистку. Новый текст не введён.");
-            } else if ((CompanionFlow.TELEGRAM.equals(pkg) || CompanionFlow.GEMINI.equals(pkg))
-                    && AppEditor.clear(service, ui, editor, contents)) {
-                clearing = true;
-                retry();
-            } else finish("В поле уже есть текст. Даша оставила его без изменений.");
+        if (!contents.isEmpty() && !AppEditor.canReplace(ui, editor)) {
+            finish("В поле уже есть текст. Даша оставила его без изменений.");
+            return;
+        }
+        if (!ui.valid(service, editor) || !contents.equals(AppEditor.contents(ui, editor))) {
+            finish("Поле изменилось перед вводом. Текст не внесён.");
             return;
         }
         Bundle arguments = new Bundle();

@@ -25,7 +25,7 @@ final class VoicePolicy {
 
     static boolean attachment(String s) {
         String label = s.trim().toLowerCase(Locale.ROOT);
-        return label.startsWith("remove attachment") || label.startsWith("remove image")
+        return label.equals("remove") || label.equals("удалить") || label.startsWith("remove attachment") || label.startsWith("remove image")
                 || label.startsWith("remove file") || label.startsWith("удалить вложение")
                 || label.startsWith("удалить изображение") || label.startsWith("удалить файл");
     }
