@@ -1,0 +1,16 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="charge_chat"
+        android:shortcutShortLabel="@string/charge_shortcut">
+        <intent android:action="android.intent.action.VIEW"
+            android:targetPackage="com.oddsouls.dasha"
+            android:targetClass="com.oddsouls.dasha.ChargeActivity"/>
+    </shortcut>
+    <shortcut android:shortcutId="battery_test"
+        android:enabled="@bool/supports_app_functions"
+        android:shortcutShortLabel="@string/battery_shortcut"
+        android:shortcutLongLabel="@string/battery_test_title">
+        <intent android:action="android.intent.action.VIEW"
+            android:targetPackage="com.oddsouls.dasha"
+            android:targetClass="com.oddsouls.dasha.BatteryTestActivity"/>
+    </shortcut>
+</shortcuts>

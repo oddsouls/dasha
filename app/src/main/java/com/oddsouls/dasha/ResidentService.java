@@ -1,230 +1,303 @@
 package com.oddsouls.dasha;
 
-import android.app.KeyguardManager;
-import android.app.Notification;
-import android.app.NotificationChannel;
-import android.app.NotificationManager;
-import android.app.PendingIntent;
-import android.app.Service;
-import android.content.Context;
-import android.content.BroadcastReceiver;
-import android.content.IntentFilter;
-import android.content.Intent;
-import android.os.Handler;
-import android.os.Build;
-import android.os.IBinder;
-import android.os.Looper;
-import android.os.PowerManager;
+import android.app.*;
+import android.content.*;
+import android.os.*;
 
 public final class ResidentService extends Service {
     private static final String CHANNEL = "dasha_resident_v2";
-    private static final String START_POCKET = "com.oddsouls.dasha.START_POCKET";
-    private static final String STOP_POCKET = "com.oddsouls.dasha.STOP_POCKET";
-    private static final String EXTRA_MINUTES = "duration_minutes";
-    private static final String START_NATIVE_MCP = "com.oddsouls.dasha.START_NATIVE_MCP";
-    private static final String ENSURE_NATIVE_MCP = "com.oddsouls.dasha.ENSURE_NATIVE_MCP";
-    private static final String STOP_NATIVE_MCP = "com.oddsouls.dasha.STOP_NATIVE_MCP";
-    private NativeMcpController nativeMcp;
-    private PocketDarknessMonitor pocketMaskMonitor;
-    private int sessionMinutes;
-    private static volatile boolean pocketActive;
-    private PowerManager.WakeLock cpuLock;
-    private PowerManager.WakeLock proximityLock;
-    private PowerManager.WakeLock displayAwakeLock;
-    private boolean screenReceiverRegistered;
-    private final BroadcastReceiver screenReceiver = new BroadcastReceiver() {
-        @Override public void onReceive(Context context, Intent intent) {
-            PowerManager pm = getSystemService(PowerManager.class);
-            // Proximity blanking normally leaves Android interactive; actual sleep does not.
-            if (pocketActive && Intent.ACTION_SCREEN_OFF.equals(intent.getAction())
-                    && pm != null && !pm.isInteractive()) stopPocketMode();
+    private static final String STOP = "stop";
+    private static final String SHOT = "shot";
+    private static ResidentService current;
+    private static String last = "Контроль выключен";
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private PowerManager.WakeLock awake, proximity, cpu;
+    private PocketDarknessMonitor sensors;
+    private BatteryPowerMonitor powerMeter;
+
+    static void requestPower(java.util.function.BiConsumer<String, Boolean> callback) {
+        ResidentService host = current;
+        if (host == null || host.powerMeter == null) {
+            callback.accept("Измерение недоступно. Запустите контроль Даши.", false);
+            return;
+        }
+        host.powerMeter.request(callback);
+    }
+    private boolean registered;
+    private boolean pocketActive;
+    private boolean maskVisible;
+    private long checkedAt;
+    private String failure = "";
+    private long checkedVoice, checkedCommands;
+    private int scans;
+
+    static void voiceSeen() {
+        if (current != null) current.checkedVoice = SystemClock.elapsedRealtime();
+    }
+
+    static void commandsScanned() {
+        if (current != null) {
+            current.checkedCommands = SystemClock.elapsedRealtime();
+            current.scans++;
+        }
+    }
+
+    private static String age(long stamp) {
+        return stamp == 0 ? "пока нет данных" : (SystemClock.elapsedRealtime() - stamp) / 1000 + " с назад";
+    }
+
+    static void toolError(String reason) {
+        ResidentService host = current;
+        if (host == null) return;
+        ErrorLog.write(host, reason);
+        if (host.failure.equals(reason)) return;
+        host.failure = reason;
+        host.refresh();
+    }
+
+    private String withFailure() {
+        return failure.isEmpty() ? last : last + "\nПоследняя ошибка Даши\n" + failure;
+    }
+
+    static void checkNow() {
+        ResidentService host = current;
+        if (host == null || host.sensors == null) return;
+        host.main.removeCallbacks(host.monitor);
+        host.main.post(host.monitor);
+    }
+
+    static void chatChanged() {
+        ResidentService host = current;
+        if (host == null) return;
+        long elapsed = SystemClock.uptimeMillis() - host.checkedAt;
+        long interval = host.pocket() ? 750 : 250;
+        host.main.removeCallbacks(host.monitor);
+        host.main.postDelayed(host.monitor, Math.max(0, interval - elapsed));
+    }
+    private final BroadcastReceiver sleep = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent i) {
+            if (!VoiceLaunchService.unlocked(context)) halt();
         }
     };
-    private final Handler handler = new Handler(Looper.getMainLooper());
-    private final Runnable expire = () -> stopPocketMode();
-    
-    public static boolean start(Context context) { return dispatch(context, null); }
-    public static boolean startPocket(Context context, int minutes) {
-        Intent intent = new Intent(context, ResidentService.class).setAction(START_POCKET);
-        intent.putExtra(EXTRA_MINUTES, minutes);
-        return dispatchIntent(context, intent);
+    private final Runnable monitor = new Runnable() {
+        @Override public void run() {
+            if (current != ResidentService.this) return;
+            checkedAt = SystemClock.uptimeMillis();
+            VoiceLaunchService voice = VoiceLaunchService.connected();
+            if (!VoiceLaunchService.unlocked(ResidentService.this)) {
+                halt();
+                return;
+            }
+            sensors.reconnectMissing();
+            if (pocketActive && !maskVisible && voice != null) {
+                maskVisible = voice.showPocketMask();
+            }
+            String text;
+            try {
+                text = voice == null ? getString(R.string.voice_access)
+                        : CompanionFlow.active() ? CompanionFlow.status
+                        : ChargeBridge.current != null ? ChargeBridge.current.status : voice.checkVoice();
+            } catch (RuntimeException unavailable) {
+                text = "Ошибка проверки ChatGPT · " + unavailable.getClass().getSimpleName();
+                ErrorLog.write(ResidentService.this, text);
+            }
+            if (!text.equals(last)) {
+                last = text;
+                refresh();
+            }
+            main.postDelayed(this, pocket() ? 4000 : 2000);
+        }
+    };
+
+    static boolean start(Context context) {
+        try {
+            context.startForegroundService(new Intent(context, ResidentService.class));
+            return true;
+        } catch (RuntimeException blocked) {
+            ErrorLog.write(context, "Запуск службы · " + blocked.getClass().getSimpleName());
+            return false;
+        }
     }
-    public static boolean stopPocket(Context context) { return dispatch(context, STOP_POCKET); }
-    static boolean startNativeMcp(Context context) {
-        NativeMcpController.setEnabled(context, true);
-        return dispatch(context, START_NATIVE_MCP);
+
+    static boolean running() { return current != null; }
+    static void stop(Context context) {
+        if (current != null) current.halt();
+        else context.stopService(new Intent(context, ResidentService.class));
     }
-    static boolean stopNativeMcp(Context context) {
-        NativeMcpController.setEnabled(context, false);
-        return dispatch(context, STOP_NATIVE_MCP);
+
+    static void accessibilityDisconnected() {
+        ResidentService host = current;
+        if (host == null) return;
+        ErrorLog.write(host, "Android отключил службу Accessibility Даши.");
+        host.maskVisible = false;
+        host.main.removeCallbacks(host.monitor);
+        host.main.post(host.monitor);
     }
-    static boolean ensureNativeMcp(Context context) {
-        return !NativeMcpController.enabled(context) || dispatch(context, ENSURE_NATIVE_MCP);
+
+    private boolean pocket() { return pocketActive; }
+
+    private String displayStatus() {
+        if (pocketActive && !maskVisible && (proximity == null || !proximity.isHeld()))
+            return "Android не разрешил погасить или затемнить экран.";
+        if (pocketActive && maskVisible && (proximity == null || !proximity.isHeld()))
+            return "Включено резервное затемнение.";
+        if (proximity == null) return "Для затемнения используется Accessibility.";
+        return "";
     }
-    static boolean nativeMcpRequested() { return current != null && current.nativeMcp != null && current.nativeMcp.requested(); }
-    static String nativeMcpStatus() { return current == null || current.nativeMcp == null ? "служба не запущена" : current.nativeMcp.status(); }
-    static String nativePairingToken() { return current == null || current.nativeMcp == null ? null : current.nativeMcp.pairingToken(); }
-    public static boolean isPocketActive() { return pocketActive; }
-    public static boolean supportsPocket(Context context) {
-        PowerManager pm = context.getSystemService(PowerManager.class);
-        return pm != null && pm.isWakeLockLevelSupported(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK);
+
+    static String details() {
+        ResidentService host = current;
+        if (host == null || host.sensors == null) return last;
+        String wake = host.awake != null && host.awake.isHeld() ? "" : "\nУдержание экрана недоступно.";
+        String display = host.displayStatus();
+        VoiceLaunchService voice = VoiceLaunchService.connected();
+        return host.withFailure() + "\n" + (host.pocket() ? "В кармане" : "Обычный режим") + " · "
+                + host.sensors.details() + wake + (display.isEmpty() ? "" : "\n" + display)
+                + (host.powerMeter == null ? "" : "\n" + host.powerMeter.status())
+                + (voice == null ? "\nСлужба Accessibility не подключена" : voice.diagnostics())
+                + "\nГолос подтверждён — " + age(host.checkedVoice)
+                + "\nПроверок команд — " + host.scans + " · последняя — " + age(host.checkedCommands);
     }
-    private static boolean dispatch(Context context, String action) {
-        Intent intent = new Intent(context, ResidentService.class);
-        intent.setAction(action);
-        return dispatchIntent(context, intent);
-    }
-    private static boolean dispatchIntent(Context context, Intent intent) {
-        try { context.startForegroundService(intent); return true; }
-        catch (Exception error) { android.util.Log.e("DashaResident", "Unable to start foreground service", error); return false; }
-    }
+
+    @SuppressWarnings("deprecation")
     @Override public void onCreate() {
         super.onCreate();
-        NotificationManager nm = getSystemService(NotificationManager.class);
-        nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Даша работает", NotificationManager.IMPORTANCE_LOW));
         current = this;
-        nativeMcp = new NativeMcpController(this, this::refreshNotification);
-        pocketMaskMonitor = new PocketDarknessMonitor(this);
+        last = "Проверяю ChatGPT";
+        getSystemService(NotificationManager.class).createNotificationChannel(
+                new NotificationChannel(CHANNEL, "Даша", NotificationManager.IMPORTANCE_LOW));
         startForeground(10, notification());
+        if (!VoiceLaunchService.unlocked(this)) {
+            halt();
+            return;
+        }
         IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_OFF);
-        if (Build.VERSION.SDK_INT >= 33) registerReceiver(screenReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
-        else registerReceiver(screenReceiver, filter);
-        screenReceiverRegistered = true;
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(sleep, filter, RECEIVER_NOT_EXPORTED);
+        else registerReceiver(sleep, filter);
+        registered = true;
+        PowerManager power = getSystemService(PowerManager.class);
+        // A window flag on Dasha alone has no effect while ChatGPT is in front.
+        awake = createLock(power, PowerManager.SCREEN_DIM_WAKE_LOCK, "Dasha:Conversation");
+        cpu = createLock(power, PowerManager.PARTIAL_WAKE_LOCK, "Dasha:PocketMonitor");
+        proximity = createLock(power, PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK, "Dasha:Pocket");
+        acquire(awake);
+        powerMeter = new BatteryPowerMonitor(this);
+        powerMeter.start();
+        sensors = new PocketDarknessMonitor(this);
+        sensors.start();
+        main.post(monitor);
     }
 
-    private static ResidentService current;
-    private static String detail = "";
+    private PowerManager.WakeLock createLock(PowerManager power, int level, String tag) {
+        try {
+            if (!power.isWakeLockLevelSupported(level)) {
+                ErrorLog.write(this, "Android не поддерживает удержание · " + tag);
+                return null;
+            }
+            PowerManager.WakeLock lock = power.newWakeLock(level, tag);
+            lock.setReferenceCounted(false);
+            return lock;
+        } catch (RuntimeException unavailable) {
+            ErrorLog.write(this, "Не удалось создать удержание · " + tag);
+            return null;
+        }
+    }
 
-    static void report(String text) {
-        detail = text;
-        if (current != null) current.refreshNotification();
+    private void acquire(PowerManager.WakeLock lock) {
+        if (lock == null) return;
+        try {
+            lock.acquire();
+        } catch (RuntimeException unavailable) {
+            ErrorLog.write(this, "Ошибка удержания экрана или процессора · " + unavailable.getClass().getSimpleName());
+        }
+    }
+
+    void setPocket(boolean active) {
+        if (current != this || active == pocketActive) return;
+        if (active) {
+            if (!VoiceLaunchService.unlocked(this)) return;
+            pocketActive = true;
+            acquire(cpu);
+            VoiceLaunchService voice = VoiceLaunchService.connected();
+            maskVisible = voice != null && voice.showPocketMask();
+            acquire(proximity);
+            ErrorLog.write(this, displayStatus());
+        } else {
+            releasePocket();
+            chatChanged();
+        }
+        if (powerMeter != null) powerMeter.modeChanged();
+        refresh();
     }
 
     private Notification notification() {
-        boolean enabled = ModeTile.usesAccessibility(this);
-        Intent open = new Intent(this, MainActivity.class);
-        open.setAction("com.oddsouls.dasha.SHOW_MENU");
-        open.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        PendingIntent pending = PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        Intent change = new Intent(this, ResidentService.class).setAction(enabled ? "DIRECT" : "ACCESS");
-        PendingIntent toggle = PendingIntent.getService(this, 1, change, PendingIntent.FLAG_IMMUTABLE);
-        String text = detail.isEmpty() ? "Открыть меню" : detail;
-        text += "\nMCP " + (NativeMcpController.enabled(this) ? "включён" : "отключён") + " · " + nativeMcpStatus();
-        if (pocketActive) {
-            text = "Карманный режим · " + (sessionMinutes == 0 ? "бессрочно" : sessionMinutes + " мин") + "\n" + text;
-        }
+        int flags = PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT;
+        PendingIntent menu = PendingIntent.getActivity(this, 0,
+                new Intent(this, MainActivity.class).setAction(MainActivity.MENU), flags);
+        PendingIntent stop = PendingIntent.getService(this, 1, new Intent(this, ResidentService.class)
+                .setAction(STOP), flags);
         Notification.Builder builder = new Notification.Builder(this, CHANNEL)
-            .setSmallIcon(R.drawable.ic_dasha_notification)
-            .setContentTitle("Даша · " + ModeTile.label(enabled))
-            .setContentText(text)
-            .setStyle(new Notification.BigTextStyle().bigText(text))
-            .addAction(new Notification.Action.Builder((android.graphics.drawable.Icon) null, ModeTile.label(!enabled), toggle).build())
-            .setContentIntent(pending)
-            .setOnlyAlertOnce(true)
-            .setOngoing(true);
-        Intent nativeToggleIntent = new Intent(this, ResidentService.class)
-                .setAction(NativeMcpController.enabled(this) ? STOP_NATIVE_MCP : START_NATIVE_MCP);
-        PendingIntent nativeToggle = PendingIntent.getService(this, 5, nativeToggleIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        builder.addAction(new Notification.Action.Builder((android.graphics.drawable.Icon) null,
-                NativeMcpController.enabled(this) ? "Отключить MCP" : "Включить MCP", nativeToggle).build());
-        Intent mcp = getPackageManager().getLaunchIntentForPackage(VoiceLaunchService.MCP);
-        if (mcp != null) {
-            PendingIntent manual = PendingIntent.getActivity(this, 2, mcp, PendingIntent.FLAG_IMMUTABLE);
-            builder.addAction(new Notification.Action.Builder((android.graphics.drawable.Icon) null, "Открыть MCP", manual).build());
-        }
-        if (pocketActive) {
-            Intent stop = new Intent(this, ResidentService.class).setAction(STOP_POCKET);
-            PendingIntent stopPending = PendingIntent.getService(this, 1, stop, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-            builder.addAction(new Notification.Action.Builder(null, "Выключить режим", stopPending).build());
-        }
+                .setSmallIcon(R.drawable.ic_dasha_notification).setContentIntent(menu)
+                .setOngoing(true).setOnlyAlertOnce(true)
+                .setContentTitle(pocket() ? "Даша · В кармане" : "Даша · Контроль голоса")
+                .setContentText(failure.isEmpty() ? last : "Ошибка Даши · раскройте уведомление")
+                .setStyle(new Notification.BigTextStyle().bigText(withFailure()
+                        + "\nНажмите для управления."));
+        if (Build.VERSION.SDK_INT >= 34) builder.addAction(new Notification.Action.Builder(null,
+                "Снимок в ChatGPT", PendingIntent.getService(this, 2,
+                new Intent(this, ResidentService.class).setAction(SHOT), flags)).build());
+        builder.addAction(new Notification.Action.Builder(null, "Остановить", stop).build());
         return builder.build();
     }
-    private void refreshNotification() {
-        getSystemService(NotificationManager.class).notify(10, notification());
+
+    private void refresh() {
+        if (current == this) getSystemService(NotificationManager.class).notify(10, notification());
     }
-    private void startPocketMode(int minutes) {
-        if (minutes < 0 || minutes > 1440) return;
-        KeyguardManager keyguard = getSystemService(KeyguardManager.class);
-        PowerManager pm = getSystemService(PowerManager.class);
-        // Only start in an already unlocked user session; never dismiss the keyguard.
-        if (keyguard == null || keyguard.isKeyguardLocked() || !supportsPocket(this)) {
-            android.util.Log.w("DashaResident", "Pocket mode requires an unlocked device and supported proximity wake lock");
-            return;
+
+    @Override public int onStartCommand(Intent intent, int flags, int id) {
+        if (current == this && intent != null) {
+            if (intent.getAction() == null) checkNow();
+            else if (STOP.equals(intent.getAction())) halt();
+            else if (SHOT.equals(intent.getAction()) && Build.VERSION.SDK_INT >= 34)
+                WindowShot.request(VoiceLaunchService.connected());
         }
-        releaseLocks();
-        try {
-            cpuLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Dasha:PocketCpu");
-            // Keep the unlocked session awake when the proximity sensor is clear.
-            // The proximity lock should still blank the panel when covered (verify on Vivo).
-            displayAwakeLock = pm.newWakeLock(PowerManager.SCREEN_DIM_WAKE_LOCK, "Dasha:PocketInteractive");
-            displayAwakeLock.setReferenceCounted(false);
-            proximityLock = pm.newWakeLock(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK, "Dasha:PocketDisplay");
-            cpuLock.setReferenceCounted(false);
-            proximityLock.setReferenceCounted(false);
-            sessionMinutes = minutes;
-            if (minutes == 0) {
-                cpuLock.acquire();
-                displayAwakeLock.acquire();
-                proximityLock.acquire();
-            } else {
-                long durationMs = minutes * 60_000L;
-                cpuLock.acquire(durationMs);
-                displayAwakeLock.acquire(durationMs);
-                proximityLock.acquire(durationMs);
-                handler.postDelayed(expire, durationMs);
-            }
-            pocketActive = true;
-            pocketMaskMonitor.start();
-        } catch (RuntimeException error) {
-            releaseLocks();
-            android.util.Log.e("DashaResident", "Pocket mode unavailable", error);
-        }
-        refreshNotification();
+        return START_NOT_STICKY;
     }
-    private void releaseLocks() {
-        handler.removeCallbacks(expire);
+
+    private void releasePocket() {
         pocketActive = false;
-        if (pocketMaskMonitor != null) pocketMaskMonitor.stop();
-        if (displayAwakeLock != null && displayAwakeLock.isHeld()) displayAwakeLock.release();
-        if (proximityLock != null && proximityLock.isHeld()) proximityLock.release();
-        if (cpuLock != null && cpuLock.isHeld()) cpuLock.release();
-        displayAwakeLock = null;
-        proximityLock = null;
-        cpuLock = null;
+        VoiceLaunchService voice = VoiceLaunchService.connected();
+        if (voice != null) voice.hidePocketMask();
+        maskVisible = false;
+        if (proximity != null && proximity.isHeld()) proximity.release();
+        if (cpu != null && cpu.isHeld()) cpu.release();
     }
-    private void stopPocketMode() {
-        releaseLocks();
-        refreshNotification();
+
+    private void release() {
+        releasePocket();
+        if (awake != null && awake.isHeld()) awake.release();
     }
-    @Override public int onStartCommand(Intent intent, int flags, int startId) {
-        String action = intent == null ? null : intent.getAction();
-        if (START_POCKET.equals(action)) startPocketMode(intent.getIntExtra(EXTRA_MINUTES, 0));
-        else if (STOP_POCKET.equals(action)) stopPocketMode();
-        else if (START_NATIVE_MCP.equals(action)) {
-            NativeMcpController.setEnabled(this, true);
-            nativeMcp.start();
-        }
-        else if (ENSURE_NATIVE_MCP.equals(action)) {
-            if (NativeMcpController.enabled(this)) nativeMcp.start();
-        }
-        else if (STOP_NATIVE_MCP.equals(action)) {
-            NativeMcpController.setEnabled(this, false);
-            nativeMcp.stop();
-        }
-        if ("ACCESS".equals(action) || "DIRECT".equals(action)) {
-            ModeTile.select(this, "ACCESS".equals(action));
-        }
-        return START_STICKY;
-    }
-    @Override public void onDestroy() {
+
+    private void halt() {
+        if (current != this) return;
         current = null;
-        if (nativeMcp != null) nativeMcp.stop();
-        releaseLocks();
-        if (screenReceiverRegistered) {
-            unregisterReceiver(screenReceiver);
-            screenReceiverRegistered = false;
-        }
+        last = "Контроль выключен";
+        main.removeCallbacks(monitor);
+        VoiceAppAction.cancel();
+        if (Build.VERSION.SDK_INT >= 34) WindowShot.cancel();
+        ShotProvider.discard();
+        if (sensors != null) sensors.stop();
+        if (powerMeter != null) powerMeter.stop();
+        release();
+        ChargeBridge.finishTest(this, "Контроль остановлен.");
+        CompanionFlow.cancel("Контроль остановлен.");
+        stopForeground(STOP_FOREGROUND_REMOVE);
+        stopSelf();
+    }
+
+    @Override public void onDestroy() {
+        halt();
+        if (registered) unregisterReceiver(sleep);
         super.onDestroy();
     }
     @Override public IBinder onBind(Intent intent) { return null; }

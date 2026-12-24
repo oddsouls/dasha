@@ -1,0 +1,11 @@
+<resources>
+    <bool name="supports_app_functions">false</bool>
+    <attr name="displayDescription" format="reference|string"/>
+    <string name="battery_test_title">Проверить заряд через ChatGPT</string>
+    <string name="battery_shortcut">Тест заряда</string>
+    <string name="battery_description">Заряд аккумулятора телефона и контрольный номер вызова</string>
+    <string name="battery_check_state">%1$s\n%2$s</string>
+    <string name="battery_service_missing">Служба AppFunctions недоступна на этом устройстве.</string>
+    <string name="battery_check_running">Проверяю вызов через Android…</string>
+    <string name="battery_call_waiting">Тест активен. Ожидаю внешний вызов.</string>
+</resources>

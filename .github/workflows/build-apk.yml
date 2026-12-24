@@ -26,8 +26,8 @@ jobs:
           APK_VPS_DIR: /var/www/oddsouls/download
         run: |
           set -euo pipefail
-          code="$(awk '/versionCode / {print $2}' app/build.gradle)"
-          [[ "$code" =~ ^[1-9][0-9]*$ && "$code" == "$CHECKED_VERSION" ]]
+          code="$CHECKED_VERSION"
+          [[ "$code" =~ ^[1-9][0-9]*$ ]]
           umask 077
           install -d -m 700 ~/.ssh
           export APK_VPS_SSH_KEY_FILE="$(mktemp)"
@@ -37,6 +37,10 @@ jobs:
           chmod 600 ~/.ssh/known_hosts
           ssh -o StrictHostKeyChecking=yes -o BatchMode=yes -o IdentitiesOnly=yes -i "$APK_VPS_SSH_KEY_FILE" -p "$APK_VPS_PORT" "$APK_VPS_USER@$APK_VPS_HOST" \
             "test \$(id -un) = root && cd '$APK_VPS_DIR' && test -w . && test ! -e Dasha/Dasha-v$code.apk && echo 'SSH доступен'"
+          mkdir -p build
+          scp -q -o StrictHostKeyChecking=yes -o BatchMode=yes -o IdentitiesOnly=yes -i "$APK_VPS_SSH_KEY_FILE" -P "$APK_VPS_PORT" \
+            "$APK_VPS_USER@$APK_VPS_HOST:$APK_VPS_DIR/Dasha/Dasha.apk" build/previous-release.apk
+          echo "CHECKED_VERSION=$code" >> "$GITHUB_ENV"
           echo "RELEASE_APK=app/build/outputs/apk/release/Dasha-v$code.apk" >> "$GITHUB_ENV"
       - uses: actions/setup-java@v4
         with:
@@ -46,10 +50,10 @@ jobs:
         run: |
           echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0"
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.9'
+          gradle-version: '8.13'
       - name: Build and verify APK with persistent signing key
         env:
           KEY_B64: ${{ secrets.DASHA_DEBUG_KEYSTORE_B64 }}

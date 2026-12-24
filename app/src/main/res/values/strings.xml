@@ -1,0 +1,17 @@
+<resources>
+    <string name="app_version">Версия %1$d</string>
+    <string name="accessibility_on">Включить Accessibility Даши</string>
+    <string name="accessibility_off">Выключить Accessibility Даши</string>
+    <string name="accessibility_stopping">Выключаю Accessibility Даши…</string>
+    <string name="accessibility_choose">Выберите «Даша — голосовой запуск» в списке служб.</string>
+    <string name="accessibility_manual">Откройте «Специальные возможности» в настройках Android и выберите Дашу.</string>
+    <string name="charge_shortcut">Заряд в чате</string>
+    <string name="voice_access">Для контроля голоса включите Accessibility Даши в меню «Управление».</string>
+    <string name="voice_locked">Сначала разблокируйте телефон.</string>
+    <string name="voice_missing">Не удалось открыть приложение ChatGPT.</string>
+    <string name="voice_failed">Не удалось включить контроль голоса.</string>
+    <string name="chat_name">Точное имя чата Telegram</string>
+    <string name="message">Текст сообщения</string>
+    <string name="received">%1$s\n%2$s</string>
+    <string name="menu_shortcut">Управление</string>
+</resources>

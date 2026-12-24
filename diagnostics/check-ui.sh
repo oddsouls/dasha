@@ -1,0 +1,224 @@
+#!/usr/bin/env bash
+# JVM-only test. No Android device, network, or live messages.
+cd "$(dirname "$0")/.." || exit 1
+set -eu
+src="$PWD/app/src/main/java/com/oddsouls/dasha"
+work="$(mktemp -d)"
+trap 'rm -rf -- "$work"' EXIT
+cd "$work"
+mkdir -p android/{graphics,os,view/accessibility,widget} androidx/annotation
+cat > android/graphics/Rect.java <<'EOF'
+package android.graphics;
+public class Rect {
+ public int left,top,right,bottom;
+ public boolean isEmpty(){return right<=left||bottom<=top;}
+ public int height(){return bottom-top;} public int centerX(){return (left+right)/2;}
+ public int centerY(){return (top+bottom)/2;}
+}
+EOF
+cat > android/os/Bundle.java <<'EOF'
+package android.os;
+public class Bundle{ public CharSequence text; public void putCharSequence(String key,CharSequence value){text=value;} }
+EOF
+cat > android/os/SystemClock.java <<'EOF'
+package android.os;
+public class SystemClock{public static long now; public static long uptimeMillis(){return now;}public static long elapsedRealtime(){return now;}}
+EOF
+cat > android/widget/Toast.java <<'EOF'
+package android.widget;
+public class Toast {public static int LENGTH_LONG=1;public static Toast makeText(Object context,String s,int duration){return new Toast();} public void show(){}}
+EOF
+echo 'package androidx.annotation; public @interface RequiresApi { int value(); }' > androidx/annotation/RequiresApi.java
+cat > android/view/accessibility/AccessibilityNodeInfo.java <<'EOF'
+package android.view.accessibility;
+import android.os.Bundle;
+import android.graphics.Rect;
+import java.util.ArrayList;
+public class AccessibilityNodeInfo {
+ public static final int ACTION_CLICK=1,ACTION_FOCUS=2,ACTION_SET_TEXT=3;
+ public static final String ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE="txt";
+ public String desc, text;
+ public boolean editable, clickable, password;
+ public int l,t,r,b,clicks,writes;
+ public ArrayList<AccessibilityNodeInfo> children=new ArrayList<>();
+ AccessibilityNodeInfo parent;
+ public AccessibilityNodeInfo add(AccessibilityNodeInfo n){n.parent=this;children.add(n);return n;}
+ public AccessibilityNodeInfo(String desc,boolean edit,int l,int t,int r,int b){this.desc=desc;this.editable=edit;this.l=l;this.t=t;this.r=r;this.b=b;}
+ public AccessibilityNodeInfo(){this(null,false,0,0,1216,2640);}
+ public boolean isEnabled(){return true;}
+ public boolean isVisibleToUser(){return true;}
+ public boolean isFocused(){return false;}
+ public boolean isPassword(){return password;}
+ public boolean isEditable(){return editable;}
+ public boolean isShowingHintText(){return false;}
+ public boolean isClickable(){return clickable;}
+ public boolean refresh(){return true;}
+ public String getText(){return text;}
+ public String getContentDescription(){return desc;}
+ public String getHintText(){return null;}
+ public static String pkg="com.openai.chatgpt";
+ public String getViewIdResourceName(){return null;}
+ public String getClassName(){return "android.widget.TextView";}
+ public String getPackageName(){return pkg;}
+ public AccessibilityNodeInfo getParent(){return parent;}
+ public int getWindowId(){return 3705;}
+ public int getChildCount(){return children.size();}
+ public AccessibilityNodeInfo getChild(int i){return children.get(i);}
+ public void getBoundsInScreen(Rect a){a.left=l;a.top=t;a.right=r;a.bottom=b;}
+ public boolean performAction(int op){if(op==ACTION_CLICK)clicks++;return true;}
+ public boolean performAction(int op,Bundle bundle){if(op!=ACTION_SET_TEXT)return false;text=bundle.text.toString();writes++;return true;}
+}
+EOF
+mkdir -p android/content
+echo 'package android.content; public class Context {}' > android/content/Context.java
+echo 'package android.os; public class BatteryManager{public static final int BATTERY_PROPERTY_CAPACITY=1;public int getIntProperty(int x){return 58;}}' > android/os/BatteryManager.java
+echo 'package android.os; public class Looper{public static Looper getMainLooper(){return null;}}' > android/os/Looper.java
+echo 'package android.os; public class Handler{public static Runnable task;public Handler(Looper l){} public void removeCallbacks(Object o){task=null;} public void postDelayed(Runnable r,long n){if(n<300000)task=r;}}' > android/os/Handler.java
+cat > Sim.java <<'EOF'
+package com.oddsouls.dasha;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.os.SystemClock;
+class CompanionActivity { static void preview(Object c,Order o){} static void show(Object c){} }
+class VoiceLaunchService extends android.content.Context {
+ static final String CHAT = "com.openai.chatgpt";
+ static VoiceLaunchService instance;
+ static VoiceLaunchService connected(){return instance;}
+ static boolean open(Object c,String s){return true;}
+ static boolean unlocked(Object c){return true;}
+ android.os.BatteryManager getSystemService(Object c){return new android.os.BatteryManager();}
+ AccessibilityNodeInfo root=new AccessibilityNodeInfo();
+ AccessibilityNodeInfo getRootInActiveWindow(){return root;}
+}
+class ChargeBridge{
+ static ChargeSession current;
+ static ChargeTreeReader tree;
+ static ChargeBridge MAIN=new ChargeBridge();
+ void removeCallbacks(Object o){}
+ void postAtTime(Object o,Object s,long n){}
+ static void finishTest(Object ctx,String message){tree=null;}
+ static void finish(String message,boolean sent){tree=null;}
+ static boolean unlocked(Object ctx){return true;}
+ static void observed(Object ctx,ChargeSession s,ChargeMarker.Result result){
+  s.observed(SystemClock.now,result);
+  if(result==ChargeMarker.Result.MATCH)s.recognize(SystemClock.now,58);
+ }
+}
+class Sim {
+ static void testVoiceComposer(VoiceLaunchService svc, boolean restored, boolean edited) {
+  AccessibilityNodeInfo.pkg=VoiceLaunchService.CHAT;
+  var root=svc.root=new AccessibilityNodeInfo();
+  var voice=root.add(new AccessibilityNodeInfo("Turn microphone off",false,800,2300,890,2450));
+  var field=root.add(new AccessibilityNodeInfo(null,true,98,1001,1118,1570));
+  field.add(new AccessibilityNodeInfo("Message",false,98,1001,1118,1570));
+  var send=root.add(new AccessibilityNodeInfo(null,false,992,1591,1160,1759));
+  send.clickable=true;
+  var label=send.add(new AccessibilityNodeInfo("Dictate",false,1034,1633,1118,1717));
+  var session=new ChargeSession(SystemClock.now,ChargeSession.Kind.RELAY,"Owned setup",root.getWindowId(),sent -> {});
+  var reader=new ChargeTreeReader(svc,session);
+  ChargeBridge.tree=reader;
+
+  if (restored) {
+   field.text="Owned setup";
+   reader.resumeDraft();
+  } else {
+   reader.run();
+   assert field.writes==1 && "Owned setup".equals(field.text) && send.clicks==0;
+  }
+  root.children.remove(voice);
+  if (edited)field.text="Owned setup with a user edit";
+  label.desc="Send Message";
+  reader.run();
+  reader.run();
+  assert ChargeBridge.tree==null;
+  assert send.clicks==(edited?0:1);
+  assert field.writes==(restored?0:1);
+ }
+
+ public static void main(String[] args) {
+  VoiceLaunchService svc=new VoiceLaunchService();
+  AccessibilityNodeInfo home=svc.root;
+  AccessibilityNodeInfo top=home.add(new AccessibilityNodeInfo(null,false,978,175,1146,343));
+  top.clickable=true;
+  top.add(new AccessibilityNodeInfo("Start a voice conversation",false,1024,221,1100,297));
+  AccessibilityNodeInfo bottom=home.add(new AccessibilityNodeInfo(null,false,964,2095,1132,2263));
+  bottom.clickable=true;
+  bottom.add(new AccessibilityNodeInfo("Dictation",false,1006,2137,1090,2221));
+  WindowUi screen=new WindowUi(home);
+  if(screen.voiceStart()!=top || !screen.valid(svc,top)) throw new AssertionError("Vivo voice control");
+  System.out.println("OK: Vivo toolbar voice label resolves to its clickable parent, ignoring dictation");
+  svc.root=new AccessibilityNodeInfo();
+  ChargeSession s=new ChargeSession(0,ChargeSession.Kind.BATTERY,null);
+  ChargeTreeReader reader=new ChargeTreeReader(svc,s);
+  ChargeBridge.tree=reader;
+  var root=svc.root;
+  var wrapper=root;
+  for(int i=0;i<60;i++)wrapper=wrapper.add(new AccessibilityNodeInfo());
+  for(int i=0;i<550;i++)wrapper.add(new AccessibilityNodeInfo());
+  var search=root.add(new AccessibilityNodeInfo("Search",true,0,50,1200,260));
+  search.text="existing text";
+  var voice=root.add(new AccessibilityNodeInfo("Turn microphone off",false,803,2346,887,2430));
+  var hint=root.add(new AccessibilityNodeInfo("Ask ChatGPT",false,245,2350,726,2426));
+  var field=root.add(new AccessibilityNodeInfo(null,true,245,2304,726,2472));
+  field.add(new AccessibilityNodeInfo("Message",false,245,2350,726,2426));
+  var button=root.add(new AccessibilityNodeInfo());
+  button.clickable=true;
+  var label=button.add(new AccessibilityNodeInfo("Stop",false,700,2200,800,2300));
+  reader.run();
+  assert field.writes==0 && button.clicks==0;
+  label.desc="Dictate";SystemClock.now=600;
+  reader.run();
+  assert field.writes==1 && field.text.equals(s.marker.prompt()) && button.clicks==0;
+  root.children.remove(hint);field.children.clear();
+  reader.run();
+  assert button.clicks==0;
+  label.desc="Send message"; reader.run();reader.run();
+  assert button.clicks==1;
+  field.text=null;root.add(hint);label.desc="Stop";
+  root.add(new AccessibilityNodeInfo()).text="🟪"+s.marker.row(0)+"🟪";
+  root.add(new AccessibilityNodeInfo()).text="🟪"+s.marker.row(1)+"🟪";
+  reader.run();
+  assert field.writes==1;
+  SystemClock.now=1300;label.desc="Dictate";reader.run();
+  assert field.writes==2 && field.text.equals(s.answer);
+  label.desc="Send";reader.run();reader.run();
+  assert button.clicks==2 && search.writes==0 && ChargeBridge.tree==null;
+  System.out.println("OK: 60 wrappers, 550 history nodes, 2 editors, Stop, late Send, 2 writes + 2 clicks, unrelated draft preserved");
+  testVoiceComposer(svc, false, false);
+  testVoiceComposer(svc, true, false);
+  testVoiceComposer(svc, true, true);
+  System.out.println("OK: voice controls hidden by composer, late Send, restored setup, modified draft preserved");
+  VoiceLaunchService.instance=svc;
+  for (int test=0;test<4;test++){
+   boolean tg=test<3;
+   AccessibilityNodeInfo.pkg=tg?CompanionFlow.TELEGRAM:CompanionFlow.GEMINI;
+   root=svc.root=new AccessibilityNodeInfo();
+   var title=root.add(new AccessibilityNodeInfo(tg?"Анна":"Gemini",false,20,50,900,165));
+   var input=root.add(new AccessibilityNodeInfo(tg?"Сообщение":"Ask Gemini",true,100,2200,900,2350));
+   var send=root.add(new AccessibilityNodeInfo("Send",false,950,2200,1080,2350));
+   send.clickable=true;
+   if(test==1) input.text="Мой черновик";
+   CompanionFlow.start(svc,new Order(tg,"Анна","Привет"),false);
+   android.os.Handler.task.run();
+   if(test==1){assert !CompanionFlow.active() && send.clicks==0 && input.writes==0;continue;}
+   assert input.writes==1 && send.clicks==0;
+   input.desc=null;
+   if(test==2)title.desc="Другая Анна";
+   android.os.Handler.task.run();
+   if(test==2){assert !CompanionFlow.active() && send.clicks==0;continue;}
+   assert send.clicks==1;
+   input.text="";
+   input.desc=tg?"Сообщение":"Ask Gemini";
+   var ans=root.add(new AccessibilityNodeInfo("",false,20,1450,900,1660));
+   ans.text=tg?"Ответ\nПолучено сегодня в 13:15":"Ответ";
+   if (!tg)root.add(new AccessibilityNodeInfo("Copy response",false,100,1800,250,1950));
+   android.os.Handler.task.run();
+   SystemClock.now+=2200;
+   android.os.Handler.task.run();
+   assert !CompanionFlow.active() && send.clicks==1 && "Ответ".equals(CompanionFlow.reply);
+  }
+  System.out.println("OK: Telegram and Gemini, one send, response, changed header aborted, existing draft preserved");
+ }
+}
+EOF
+javac -encoding UTF-8 -d . $(find android androidx -name '*.java') Sim.java "$src"/{ChargeMarker,ChargeSession,ChargeExchange,ChargeTreeReader,Order,ReplyTracker,CompanionFlow,CompanionPage,WindowUi,VoicePolicy}.java
+java -ea -cp . com.oddsouls.dasha.Sim

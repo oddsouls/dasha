@@ -1,81 +1,93 @@
 package com.oddsouls.dasha;
 
-import android.content.Context;
 import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 
-/**
- * User-enabled pocket mask with hysteresis. Actual display power-off remains
- * controlled by Android's proximity wake lock, not the black overlay.
- */
 final class PocketDarknessMonitor implements SensorEventListener {
-    private static final float DARK_LUX = 3f;
-    private static final float BRIGHT_LUX = 10f;
-    private static final long ENTER_DELAY_MS = 700;
-    private static final long EXIT_DELAY_MS = 1800;
+    private final ResidentService host;
     private final SensorManager sensors;
-    private final Sensor proximity;
-    private final Sensor light;
     private final Handler main = new Handler(Looper.getMainLooper());
+    private final PocketState state = new PocketState();
+    private final Runnable apply = this::apply;
     private boolean running;
-    private boolean near;
-    private boolean dark;
-    private boolean maskRequested;
-    private final Runnable apply = () -> {
-        if (!running) return;
-        maskRequested = near || dark;
-        VoiceLaunchService.setPocketMask(maskRequested);
-    };
+    private Sensor light, proximity;
+    private long scheduledAt = -1;
+    private long nextRetry;
 
-    PocketDarknessMonitor(Context context) {
-        sensors = context.getSystemService(SensorManager.class);
-        proximity = sensors == null ? null : sensors.getDefaultSensor(Sensor.TYPE_PROXIMITY);
-        light = sensors == null ? null : sensors.getDefaultSensor(Sensor.TYPE_LIGHT);
+    PocketDarknessMonitor(ResidentService host) {
+        this.host = host;
+        sensors = host.getSystemService(SensorManager.class);
+    }
+
+    private Sensor connect(int type) {
+        if (sensors == null) return null;
+        try {
+            Sensor sensor = sensors.getDefaultSensor(type);
+            if (sensor != null && sensors.registerListener(this, sensor,
+                    SensorManager.SENSOR_DELAY_NORMAL, main)) return sensor;
+        } catch (RuntimeException unavailable) {
+            // Retry this sensor independently while the other one continues reporting.
+        }
+        return null;
     }
 
     void start() {
-        if (running) return;
         running = true;
-        if (sensors == null) return;
-        if (proximity != null) {
-            try { sensors.registerListener(this, proximity, SensorManager.SENSOR_DELAY_NORMAL, main); }
-            catch (RuntimeException ignored) {}
-        }
-        if (light != null) {
-            try { sensors.registerListener(this, light, SensorManager.SENSOR_DELAY_NORMAL, main); }
-            catch (RuntimeException ignored) {}
-        }
+        reconnectMissing();
+    }
+
+    void reconnectMissing() {
+        if (!running || (light != null && proximity != null)) return;
+        long now = SystemClock.uptimeMillis();
+        if (now < nextRetry) return;
+        nextRetry = now + 15_000;
+        if (light == null) light = connect(Sensor.TYPE_LIGHT);
+        if (proximity == null) proximity = connect(Sensor.TYPE_PROXIMITY);
+        if (light == null || proximity == null)
+            ErrorLog.write(host, "Не подключены датчики · " + (light == null ? "свет " : "")
+                    + (proximity == null ? "приближение" : ""));
     }
 
     void stop() {
         running = false;
         main.removeCallbacks(apply);
         if (sensors != null) sensors.unregisterListener(this);
-        near = false;
-        dark = false;
-        maskRequested = false;
-        VoiceLaunchService.setPocketMask(false);
+    }
+
+    String details() {
+        String lightStatus = light == null ? "недоступен" : state.lightStatus();
+        String proximityStatus = proximity == null ? "недоступен" : state.proximityStatus();
+        return "Свет — " + lightStatus + " · Датчик приближения — " + proximityStatus;
     }
 
     @Override public void onSensorChanged(SensorEvent event) {
         if (!running || event.values.length == 0) return;
-        float value = event.values[0];
-        if (Float.isNaN(value) || Float.isInfinite(value) || value < 0f) return;
-        boolean old = near || dark;
-        if (event.sensor == proximity) near = value < proximity.getMaximumRange();
-        else if (event.sensor == light) {
-            if (value <= DARK_LUX) dark = true;
-            else if (value >= BRIGHT_LUX) dark = false;
-        }
-        boolean desired = near || dark;
-        if (old == desired) return;
+        if (event.sensor != proximity && event.sensor != light) return;
+        long now = SystemClock.uptimeMillis();
+        state.sample(event.sensor == proximity, event.values[0], event.sensor.getMaximumRange(), now);
+        schedule(now);
+    }
+
+    private void schedule(long now) {
+        long delay = state.delay(now);
+        long due = delay < 0 ? -1 : now + delay;
+        if (due == scheduledAt) return;
         main.removeCallbacks(apply);
-        if (desired != maskRequested)
-            main.postDelayed(apply, desired ? ENTER_DELAY_MS : EXIT_DELAY_MS);
+        scheduledAt = due;
+        if (due >= 0) main.postAtTime(apply, due);
+    }
+
+    private void apply() {
+        scheduledAt = -1;
+        if (!running) return;
+        long now = SystemClock.uptimeMillis();
+        host.setPocket(state.update(now));
+        schedule(now);
     }
 
     @Override public void onAccuracyChanged(Sensor sensor, int accuracy) {}

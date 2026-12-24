@@ -1,0 +1,250 @@
+package com.oddsouls.dasha;
+
+import android.content.Context;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.widget.Toast;
+
+/** One explicitly approved message or one read. Never retry a click with unknown outcome. */
+final class CompanionFlow implements Runnable {
+    static final String TELEGRAM = "org.telegram.messenger";
+    static final String GEMINI = "com.google.android.apps.bard";
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static CompanionFlow current;
+    static String status = "";
+    static String reply;
+    static String source;
+    private final VoiceLaunchService service;
+    private final Order order;
+    private final boolean readOnly;
+    private final java.util.function.BiConsumer<String, Boolean> savedResult;
+    private final long deadline;
+    private boolean openedMenu;
+    private final ChargeExchange exchange = new ChargeExchange();
+    private boolean selected, clicked;
+    private ReplyTracker tracker;
+    private int window = -1;
+    private String pkg;
+
+    private CompanionFlow(VoiceLaunchService service, Order order, boolean readOnly) {
+        this(service, order, readOnly, null);
+    }
+
+    private CompanionFlow(VoiceLaunchService service, Order order, boolean readOnly,
+                          java.util.function.BiConsumer<String, Boolean> savedResult) {
+        this.service = service;
+        this.order = order;
+        this.readOnly = readOnly;
+        this.savedResult = savedResult;
+        deadline = SystemClock.elapsedRealtime() + (savedResult == null ? 180_000 : 25_000);
+    }
+
+    static boolean active() { return current != null; }
+
+    static void start(Context context, Order order, boolean readOnly) {
+        VoiceLaunchService service = VoiceLaunchService.connected();
+        if (service == null || !VoiceLaunchService.unlocked(context)) {
+            status = "Включите Accessibility Даши и разблокируйте телефон.";
+            return;
+        }
+        if (current != null || ChargeBridge.current != null) {
+            status = "Сначала завершите текущее поручение.";
+            return;
+        }
+        if (!(readOnly ? order.validDestination() : order.valid()) || !VoiceLaunchService.open(context, order.telegram ? TELEGRAM : GEMINI)) {
+            status = "Проверьте приложение, адресата и текст.";
+            return;
+        }
+        reply = null;
+        source = order.telegram ? "Telegram · " + order.name : "Gemini";
+        current = new CompanionFlow(service, order, readOnly);
+        status = "Открываю " + (order.telegram ? "Telegram" : "Gemini");
+        MAIN.postDelayed(current, 0);
+    }
+
+    static void startSaved(VoiceLaunchService service, String message,
+                           java.util.function.BiConsumer<String, Boolean> result) {
+        Order order = new Order(true, "Saved Messages", message);
+        if (current != null || ChargeBridge.current != null || !order.valid()
+                || !VoiceLaunchService.open(service, TELEGRAM)) {
+            result.accept("Не удалось открыть Telegram для отправки в «Избранное».", false);
+            return;
+        }
+        status = "Открываю «Избранное» Telegram";
+        current = new CompanionFlow(service, order, false, result);
+        MAIN.postDelayed(current, 0);
+    }
+
+    static void changed(CharSequence pkg) {
+        if (current == null || pkg == null) return;
+        if (!TELEGRAM.contentEquals(pkg) && !GEMINI.contentEquals(pkg)
+                && !"com.google.android.googlequicksearchbox".contentEquals(pkg)) return;
+        MAIN.removeCallbacks(current);
+        MAIN.postDelayed(current, 0);
+    }
+
+    static void cancel(String reason) {
+        if (current == null) return;
+        MAIN.removeCallbacks(current);
+        current = null;
+        status = reason;
+    }
+
+    private void end(String reason) { end(reason, false); }
+
+    private void end(String reason, boolean success) {
+        cancel(reason);
+        if (savedResult == null) {
+            Toast.makeText(service, reason, Toast.LENGTH_LONG).show();
+        } else {
+            savedResult.accept(reason, success);
+        }
+    }
+
+    @Override public void run() {
+        if (current != this) return;
+        if (!VoiceLaunchService.unlocked(service)) {
+            cancel("Телефон заблокирован.");
+            return;
+        }
+        long now = SystemClock.elapsedRealtime();
+        if (now >= deadline) {
+            if (savedResult != null)
+                end(clicked ? "Telegram принял нажатие «Отправить». Появление записи не подтверждено."
+                        : "Не удалось открыть «Избранное» через меню Telegram и отправить текст.");
+            else end(clicked ? "Новый ответ за три минуты не найден. Повтора отправки не будет."
+                    : "Время истекло. Проверьте открытый чат.");
+            return;
+        }
+        try {
+            AccessibilityNodeInfo root = service.getRootInActiveWindow();
+            if (root != null) {
+                String actual = String.valueOf(root.getPackageName());
+                boolean target = order.telegram ? TELEGRAM.equals(actual) :
+                        GEMINI.equals(actual) || "com.google.android.googlequicksearchbox".equals(actual);
+                if (target) inspect(new WindowUi(root), now);
+                else if (window >= 0 && !clicked) end("Приложение изменилось. Проверьте черновик.");
+            }
+        } catch (RuntimeException error) { end("Окно изменилось. Проверьте чат. Повтора не будет."); }
+        if (current == this) MAIN.postDelayed(this, exchange.pending() ? 350 : 1000);
+    }
+
+    private void selectSaved(WindowUi ui, CompanionPage page) {
+        if (selected) return;
+        boolean menu = page.editor == null
+                && ui.hasLabel(s -> "New group".equalsIgnoreCase(s) || "Создать группу".equalsIgnoreCase(s))
+                && ui.hasLabel(s -> "Contacts".equalsIgnoreCase(s) || "Контакты".equalsIgnoreCase(s));
+        if (menu && !page.ambiguous && page.row != null && ui.valid(service, page.row)) {
+            selected = page.row.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+            return;
+        }
+        if (openedMenu || page.editor != null) return;
+        AccessibilityNodeInfo button = ui.button(s -> "Open navigation menu".equalsIgnoreCase(s)
+                || "Open menu".equalsIgnoreCase(s) || "Открыть меню".equalsIgnoreCase(s)
+                || "Menu".equalsIgnoreCase(s) || "Меню".equalsIgnoreCase(s)
+                || "More options".equalsIgnoreCase(s) || "Другие параметры".equalsIgnoreCase(s)
+                || "Ещё".equalsIgnoreCase(s));
+        if (ui.valid(service, button)) {
+            openedMenu = button.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+        }
+    }
+
+    private void inspect(WindowUi ui, long now) {
+        if (ui.blocked || (window >= 0 && (ui.id != window || !ui.pkg.equals(pkg)))) {
+            end("Другое или защищённое окно. Поручение остановлено.");
+            return;
+        }
+        CompanionPage page = savedResult == null ? new CompanionPage(ui, order, window >= 0 && exchange.pending())
+                : new CompanionPage(ui, order, window >= 0 && exchange.pending(), true, selected);
+        if (!page.destination) {
+            if (window >= 0) {
+                if (order.telegram || exchange.pending())
+                    end("Не удалось подтвердить чат. Проверьте его вручную.");
+                return;
+            }
+            if (savedResult != null) {
+                selectSaved(ui, page);
+                return;
+            }
+            if (order.telegram && !selected && !page.ambiguous && page.row != null && page.editor == null
+                    && ui.valid(service, page.row)) {
+                selected = true;
+                page.row.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+            }
+            status = order.telegram ? "Откройте нужный чат Telegram. Проверяю заголовок."
+                    : "Откройте поле запроса Gemini.";
+            return;
+        }
+        if (window < 0) {
+            window = ui.id;
+            pkg = ui.pkg;
+            tracker = new ReplyTracker(readOnly ? "" : page.response, readOnly ? "" : order.message);
+        }
+        if (savedResult != null && clicked) {
+            if (page.editor != null && WindowUi.contents(page.editor).isEmpty()
+                    && ui.has(label -> label.equals(order.message) || label.startsWith(order.message + "\n")))
+                end("Текст появился в «Избранном» Telegram.", true);
+            return;
+        }
+        if (clicked || readOnly) {
+            String result = tracker.observe(page.response, ui.generating, now);
+            if (result == null) {
+                status = "Жду видимый ответ. Оставьте чат открытым.";
+                return;
+            }
+            reply = result;
+            cancel("Ответ получен. Проверьте его перед передачей в ChatGPT.");
+            String received = reply;
+            MAIN.postDelayed(() -> { if (reply == received) reply = null; }, 300000);
+            CompanionActivity.show(service);
+            return;
+        }
+        if (exchange.waitForGeneration(now, ui.generating)) return;
+        AccessibilityNodeInfo editor = page.editor;
+        if (editor == null) {
+            status = "Коснитесь поля сообщения.";
+            return;
+        }
+        AccessibilityNodeInfo send = ui.button(ChargeExchange::sendLabel);
+        ChargeExchange.Step step = exchange.next(ui.id, now, false, false, true,
+                WindowUi.contents(editor), order.message, send != null);
+        switch (step) {
+            case WRITE:
+                if (!page.stillSelected(service) || !ui.valid(service, editor) || !WindowUi.contents(editor).isEmpty()) {
+                    end("Ввод отменён. Проверьте поле сообщения.");
+                    return;
+                }
+                Bundle args = new Bundle();
+                args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, order.message);
+                if (!editor.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+                    end("Приложение не приняло текст.");
+                    return;
+                }
+                status = "Проверяю адресата и введённый текст.";
+                break;
+            case SEND:
+                if (!page.stillSelected(service) || !ui.valid(service, send) || !send.isClickable()
+                        || !send.equals(ui.button(ChargeExchange::sendLabel)) || !ui.valid(service, editor)
+                        || !order.message.equals(WindowUi.contents(editor))) {
+                    end("Изменилось поле отправки. Проверьте черновик.");
+                    return;
+                }
+                if (!page.response.isEmpty()) tracker = new ReplyTracker(page.response, order.message);
+                clicked = true;
+                if (!send.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+                    end("Отправка не подтверждена. Проверьте чат, повтора не будет.");
+                else status = "Запрошена отправка. Жду ответ.";
+                break;
+            case MANUAL:
+                end("Кнопка не найдена. Проверьте черновик и отправьте вручную.");
+                break;
+            case DRAFT: case STOP:
+                end("Другой текст или окно. Черновик сохранён.");
+                break;
+            default: break;
+        }
+    }
+}

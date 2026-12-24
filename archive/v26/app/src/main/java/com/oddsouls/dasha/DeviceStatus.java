@@ -53,6 +53,13 @@ final class DeviceStatus {
                 .put("utcOffset", local.getOffset().getId());
     }
 
+    static Integer batteryPercent(Context context) {
+        BatteryManager bm = context.getSystemService(BatteryManager.class);
+        if (bm == null) return null;
+        Integer percent = property(bm, BatteryManager.BATTERY_PROPERTY_CAPACITY);
+        return percent != null && percent >= 0 && percent <= 100 ? percent : null;
+    }
+
     static JSONObject batteryStatus(Context context) throws JSONException {
         JSONObject battery = new JSONObject();
         battery.put("available", false);
@@ -60,14 +67,14 @@ final class DeviceStatus {
         if (bm == null) return battery.put("errorCode", "BATTERY_MANAGER_UNAVAILABLE");
         battery.put("available", true);
         try {
-            Integer capacity = property(bm, BatteryManager.BATTERY_PROPERTY_CAPACITY);
+            Integer capacity = batteryPercent(context);
             Integer now = property(bm, BatteryManager.BATTERY_PROPERTY_CURRENT_NOW);
             Integer average = property(bm, BatteryManager.BATTERY_PROPERTY_CURRENT_AVERAGE);
             Integer charge = property(bm, BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER);
             Intent info = context.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
             int voltage = info == null ? -1 : info.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1);
             int plugged = info == null ? -1 : info.getIntExtra(BatteryManager.EXTRA_PLUGGED, -1);
-            battery.put("percent", capacity != null && capacity >= 0 && capacity <= 100 ? capacity : JSONObject.NULL);
+            battery.put("percent", capacity != null ? capacity : JSONObject.NULL);
             battery.put("currentNowMa", now == null ? JSONObject.NULL : now / 1000.0);
             battery.put("currentAverageMa", average == null ? JSONObject.NULL : average / 1000.0);
             battery.put("chargeCounterMicroAh", charge == null ? JSONObject.NULL : charge);

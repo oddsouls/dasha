@@ -2,6 +2,25 @@
 
 Owner-approved scope, 2026-12-23. The Android application and its own MCP server are both named **Dasha** (package com.oddsouls.dasha). Panda is no longer a product name. Replace the external Android Remote Control MCP gradually, with independent end-to-end verification before disabling/uninstalling the old app. Do not lose the working voice or remote-control connection.
 
+## Voice and local commands (decision, 2026-12-23)
+
+The official ChatGPT Android app owns the microphone, speech recognition, conversation and spoken replies. Dasha handles phone actions. Keep the existing ChatGPT voice session running. The target design must work with Dasha's Accessibility service disabled. This decision supersedes earlier plans that depend on screen reading, simulated taps or Accessibility screenshots. Existing prototype features that require Accessibility remain outside this path.
+
+The goal is to pass commands and results between the two apps on the phone without a separate internet relay. ChatGPT Voice itself still uses the network.
+
+The [Android AppFunctions](https://developer.android.com/ai/appfunctions) battery experiment uses the platform service on API 36 and later. The Vivo X300 reported Android 17 and ChatGPT 1.2026.349. Its manifest declares the caller permission. Discovery, permission grant and invocation from Voice are separate checks. Tasker can trigger local actions from Android events, but it needs an explicit signal from ChatGPT to act on a voice request.
+
+### Battery test without Accessibility
+
+1. Keep Dasha's Accessibility service off. Long-press the Dasha icon and select «Тест заряда» or open the battery test in Settings. The shortcut opens a separate screen without starting MCP or the normal launch flow. It displays the ChatGPT permission check and Accessibility status. Leave unrelated accessibility settings unchanged.
+2. Tap «Проверить функцию». This makes a round trip through Android's AppFunctionManager. If the function has just been installed, allow time for indexing. The self-test result belongs to Dasha alone.
+3. On Android 17, tap «Начать тест на 3 минуты». The test permits one anonymous read from a caller accepted by Android. It ends on success, cancellation, process exit or timeout. Start or resume ChatGPT Voice and ask it to call Dasha's getBatteryLevel via Android AppFunctions and read the battery percent and verification number.
+4. Compare both spoken numbers with a fresh timestamped external result. [Android 17 hides caller identity](https://developer.android.com/reference/android/app/appfunctions/AppFunctionService#onExecuteFunction(android.app.appfunctions.ExecuteAppFunctionRequest,java.lang.String,android.content.pm.SigningInfo,android.os.CancellationSignal,android.os.OutcomeReceiver)). The app labels that result as unattributed. On Android 16 a named ChatGPT call is recorded separately from local and shell tests. The last response, time, source status and Accessibility state stay in private preferences.
+
+The v20 self-test on the Vivo failed with error 1000 because Dasha rejected the empty caller sent by Android 17. Dasha now marks its own requests in the extras with a process-local random value. This keeps the self-test independent of external permissions. Android also checks access at invocation time. A successful self-test does not establish that Voice can invoke the function.
+
+The XML metadata describes a non-null string response (AndroidX type 8). The schema and accompanying license in assets come from androidx.appfunctions:appfunctions:1.0.0. Keep the service, XML and metadata test in sync. The service exposes only the battery reading and a per-call number used for comparison. No audio or chat content goes through Dasha.
+
 ## Startup contract — highest priority
 1. The owner launches Dasha.
 2. Dasha starts ChatGPT voice (or confirms its existing session), followed by Dasha's own MCP server. The server stays available in the resident foreground service; the notification tray shows actual readiness and provides a stop/recovery control.

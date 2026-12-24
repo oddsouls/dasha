@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_version">Версия %1$d</string>
+    <string name="accessibility_on">Включить Accessibility Даши</string>
+    <string name="accessibility_off">Выключить Accessibility Даши</string>
+    <string name="accessibility_stopping">Выключаю Accessibility Даши…</string>
+    <string name="accessibility_choose">Выберите «Даша — голосовой запуск» в списке служб.</string>
+    <string name="accessibility_manual">Откройте «Специальные возможности» в настройках Android и выберите Дашу.</string>
+</resources>

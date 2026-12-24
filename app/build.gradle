@@ -1,14 +1,15 @@
 plugins { id 'com.android.application' }
 android {
     namespace 'com.oddsouls.dasha'
-    compileSdk 35
+    compileSdk 36
     defaultConfig {
         applicationId 'com.oddsouls.dasha'
         minSdk 26
         targetSdk 35
-        versionCode 14
-        versionName '0.1.13'
+        versionCode 37
+        versionName versionCode.toString()
     }
+    buildFeatures { buildConfig = true }
     signingConfigs {
         release {
             def key = System.getenv('DASHA_KEYSTORE')
@@ -28,6 +29,4 @@ android {
 dependencies {
     testImplementation 'junit:junit:4.13.2'
     compileOnly 'androidx.annotation:annotation:1.3.0'
-    implementation 'dev.rikka.shizuku:api:13.1.5'
-    implementation 'dev.rikka.shizuku:provider:13.1.5'
 }
