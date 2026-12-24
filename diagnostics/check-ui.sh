@@ -57,7 +57,8 @@ public class AccessibilityNodeInfo {
  public String getContentDescription(){return desc;}
  public String getHintText(){return null;}
  public static String pkg="com.openai.chatgpt";
- public String getViewIdResourceName(){return null;}
+ public String resource;
+ public String getViewIdResourceName(){return resource;}
  public String getClassName(){return "android.widget.TextView";}
  public String getPackageName(){return pkg;}
  public AccessibilityNodeInfo getParent(){return parent;}
@@ -104,6 +105,47 @@ class ChargeBridge{
  }
 }
 class Sim {
+ static void testVoiceDraft(VoiceLaunchService svc,boolean telegram,boolean edited) {
+  AccessibilityNodeInfo.pkg=telegram?CompanionFlow.TELEGRAM:"com.google.android.googlequicksearchbox";
+  var root=svc.root=new AccessibilityNodeInfo();
+  boolean[] result={false};
+  if(telegram){
+   root.add(new AccessibilityNodeInfo("New Group",false,100,300,800,400));
+   root.add(new AccessibilityNodeInfo("Contacts",false,100,400,800,500));
+   var saved=root.add(new AccessibilityNodeInfo("Saved Messages",false,100,500,800,600));
+   saved.clickable=true;
+   CompanionFlow.startSaved(svc,"Тест",(message,ok)->result[0]=ok);
+   android.os.Handler.task.run();
+   assert saved.clicks==1;
+   root.children.clear();
+   root.add(new AccessibilityNodeInfo("Saved Messages",false,100,70,900,165));
+  }else CompanionFlow.askGemini(svc,"Тест",(message,ok)->result[0]=ok);
+  var field=root.add(new AccessibilityNodeInfo(telegram?"Message":"Ask Gemini",true,100,2200,900,2350));
+  if(!telegram)field.resource="com.google.android.googlequicksearchbox:id/assistant_robin_input";
+  var send=root.add(new AccessibilityNodeInfo(telegram?"Send":"Отправить",false,950,2200,1080,2350));
+  send.clickable=true;
+  field.text="Черновик";
+  android.os.Handler.task.run();
+  assert field.writes==1 && field.text.isEmpty() && send.clicks==0;
+  if(edited){
+   field.text="Новая реплика";
+   android.os.Handler.task.run();
+   assert field.writes==1 && field.text.equals("Новая реплика") && send.clicks==0;
+   assert !result[0] && !CompanionFlow.active();
+   return;
+  }
+  android.os.Handler.task.run();
+  assert field.writes==2 && field.text.equals("Тест") && send.clicks==0;
+  android.os.Handler.task.run();
+  assert send.clicks==1;
+  field.text="";
+  var response=root.add(new AccessibilityNodeInfo("",false,100,1250,900,1380));
+  response.text=telegram?"Тест":"Готово";
+  if(!telegram)root.add(new AccessibilityNodeInfo("Copy response",false,100,1500,250,1600));
+  android.os.Handler.task.run();
+  if(!telegram){SystemClock.now+=2200;android.os.Handler.task.run();}
+  assert result[0] && send.clicks==1 && !CompanionFlow.active();
+ }
  static void testVoiceComposer(VoiceLaunchService svc, boolean restored, boolean edited) {
   AccessibilityNodeInfo.pkg=VoiceLaunchService.CHAT;
   var root=svc.root=new AccessibilityNodeInfo();
@@ -217,6 +259,11 @@ class Sim {
    assert !CompanionFlow.active() && send.clicks==1 && "Ответ".equals(CompanionFlow.reply);
   }
   System.out.println("OK: Telegram and Gemini, one send, response, changed header aborted, existing draft preserved");
+  for(boolean telegram:new boolean[]{true,false}){
+   testVoiceDraft(svc,telegram,false);
+   testVoiceDraft(svc,telegram,true);
+  }
+  System.out.println("OK: voice request, Saved Messages and Gemini, verified draft removal before single send");
  }
 }
 EOF
