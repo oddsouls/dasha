@@ -1,0 +1,7 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="menu" android:shortcutShortLabel="@string/menu_shortcut">
+        <intent android:action="com.oddsouls.dasha.SHOW_MENU"
+            android:targetPackage="com.oddsouls.dasha"
+            android:targetClass="com.oddsouls.dasha.MainActivity"/>
+    </shortcut>
+</shortcuts>

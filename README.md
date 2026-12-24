@@ -1,12 +1,56 @@
-# Dasha (Даша)
+# Даша
 
-Android launcher for ChatGPT voice and Android Remote Control MCP (AAR).
+Локальный помощник для голосового режима ChatGPT на Android. Говорит и слушает только ChatGPT. Даша управляет видимым интерфейсом через Accessibility, следит за датчиками, открывает приложения и передаёт текст. У Даши нет доступа к микрофону и интернету. ChatGPT, Telegram и Gemini используют собственное подключение. Отправленные им данные обрабатываются по правилам этих приложений.
 
-Open Dasha to request ChatGPT voice first, then start Android Remote Control MCP. Tap the ongoing notification to open diagnostics. Switch modes using the notification action, the Dasha Quick Settings tile or the menu. The selection persists across reboots. Switching modes cancels pending steps and takes effect on the next launch.
+## Скорость реакции
 
-- **With Accessibility** (default) uses Dasha’s existing ChatGPT and MCP button automation. It waits for active voice controls or a bounded timeout before opening MCP, and checks for Stop Server before pressing Start Server. No Shizuku permission is needed.
-- **Without Accessibility** uses ChatGPT assistant intents and the voice link. Start Shizuku and authorize Dasha for automatic status checks and server startup. Dasha checks the two apps’ foreground services and uses the [MCP project's ADB start activity](https://github.com/danielealbano/android-remote-control-mcp/blob/main/app/src/main/AndroidManifest.xml) for a stopped server. Without Shizuku, Dasha requests voice and offers manual MCP access from the notification. A running service does not confirm voice audio or tunnel connectivity. ChatGPT entry points and service names can vary by version.
-- Dasha does not change Android accessibility settings. The MCP app has separate permissions for controlling the phone. Allow notifications for tray controls and enable background conversations in ChatGPT to continue talking while another app is open.
+Скорость реакции — один из главных параметров Даши. При каждом изменении минимизируйте задержки на всём пути от появления команды до возврата результата в голосовой чат. Следующий шаг запускайте сразу после подтверждения готовности окна или завершения действия. Возвращайтесь в ChatGPT сразу, без паузы на демонстрацию приложения.
+
+Обрабатывайте события интерфейса по мере поступления. Используйте таймеры для подстраховки при пропущенных событиях, ограничения времени ожидания, повторов при сбоях и фильтрации шумов датчиков. Сохраняйте проверки приложения, адресата, черновика и результата. При тестировании измеряйте задержки по этапам, включая возврат в чат.
+
+## Запуск и остановка
+
+Запуск Даши со значка сразу запрашивает голосовой режим ChatGPT. Разрешите уведомления. Для проверки голоса и передачи команд включите Accessibility Даши через «Управление». По нажатию на уведомление или по долгому нажатию на значок и выбору «Управление» открывается меню Даши. Под номером версии находится прокручиваемый журнал ошибок. Кнопки «Копировать» и «Очистить» действуют на весь журнал. Даша хранит на устройстве до 200 последних записей со временем и версией. Одинаковые сбои подряд за 30 секунд учитываются один раз. В журнал не включаются переписка, введённый текст, снимки или значения одноразовых меток.
+
+Даша проверяет, включился ли голос, и повторяет попытки до подтверждения. Состояние запуска видно в уведомлении и меню. В «Управлении» есть время последнего подтверждения голоса, счётчик проверок чата и время последнего поиска команд. Изменения интерфейса ChatGPT запускают проверку с интервалом от 250 мс, в кармане от 750 мс. Дополнительно работает таймер на 2 секунды, в кармане на 4 секунды. Непрерывное восстановление голосового режима — одна из основных задач Даши. При появлении кнопки голосового разговора Даша нажимает её сразу. Если ChatGPT не показал признаки активного голосового режима, Даша чередует кнопку, системный вызов ассистента ChatGPT и голосовую ссылку. Лимита попыток нет. Интервал повторов при длительном сбое увеличивается до 12 секунд и сбрасывается при подтверждении голоса. При появлении домашнего экрана Даша пытается вернуть ChatGPT. При открытии другого приложения проверка продолжится после возвращения в разговор. Даша сохраняет ручное отключение микрофона и пользовательские черновики.
+
+Во время контроля Даша удерживает телефон от сна и независимо следит за двумя датчиками. Карманный режим включается, когда датчик приближения закрыт, а освещённость не превышает 3 лк в течение 700 мс. Даша запрашивает у Android гашение дисплея и через Accessibility закрывает экран чёрной маской с минимальной яркостью. Если система не поддерживает гашение, работает только маска. Долгое нажатие на неё завершает контроль.
+
+Когда датчик приближения открыт или освещённость достигла 10 лк, Даша через 350 мс возвращает обычный режим. В меню «Управление» видны показания каждого датчика. Если какой-то датчик не подключился, Даша повторяет попытку через 15 секунд и ждёт показаний обоих датчиков.
+
+Удержание расходует заряд и оставляет телефон разблокированным. Даша не меняет настройки блокировки и не снимает её. Завершите контроль кнопкой в уведомлении или заблокируйте телефон вручную.
+
+## Системный помощник
+
+В разделе «Управление» откройте «Системный помощник». Там видны назначение роли, активность голосовой службы, доступ к ярлыкам, последний вызов и последняя системная сессия. Кнопка «Назначить Дашу» запрашивает подтверждение в Android. Через «Настройки Android» можно выбрать другого помощника.
+
+На Android 12 и новее Даша принимает системный вызов голосового помощника на разблокированном телефоне и запускает обычный сценарий с ChatGPT. На более ранних версиях остаётся запуск через приложение. Проверьте отдельно системный жест и кнопку гарнитуры. На Vivo назначение кнопки гарнитуры может зависеть от настроек OriginOS.
+
+## Голосовые команды
+
+При открытии и восстановлении голосового режима Даша передаёт английскую инструкцию со списком доступных действий и просит ChatGPT произнести «Слушаю и повинуюсь, мой господин». Основной формат — одна строка с действием, параметрами и одноразовой меткой в конце. При отсутствии полной метки Даша не выполняет действие. Старые вызовы JSON-RPC `tools/list` и `tools/call` поддерживаются для совместимости. Обмен идёт через Accessibility в видимом окне ChatGPT. Дождитесь сообщения о подключении и задайте вопрос голосом. Можно запросить заряд, потребляемую мощность, местное время, список приложений, открытие приложения, снимок окна, ввод в единственное пустое поле и отправку текста в «Избранное» Telegram. Даша читает команду из ответа ChatGPT и передаёт результат в голосовой разговор. Даша подтверждает открытие, когда видит активное окно запрошенного приложения. Сразу после выполнения команды она возвращается в ChatGPT и передаёт результат. Если Android оставил целевое приложение на переднем плане, Даша повторяет попытку возврата. При переходе вручную в постороннее приложение автоматический возврат приостанавливается. Если за 10 секунд окно не появилось, Даша сообщает о сбое.
+
+После успешного открытия Даша запоминает приложение до следующей команды открытия или остановки контроля. Для снимка и ввода текста можно опустить название приложения. Даша повторно вызывает его с сохранением задачи, проверяет окно и возвращается в ChatGPT. Конкретный экран внутри приложения может измениться. При неудачной смене приложения Даша сбрасывает выбор, чтобы не ввести текст в предыдущее окно.
+
+В инструкции и при каждой передаче результата Даша просит ChatGPT обрабатывать служебные сообщения молча. Озвучивание контролирует ChatGPT. Последняя ошибка доступна в раскрытом уведомлении и разделе «Управление» до следующей команды или остановки.
+
+При нехватке инструмента ChatGPT может записать предложение в «Предложения инструментов». Откройте этот экран в меню Даши и скопируйте список кнопкой. Предложения хранятся на телефоне и доступны после перезапуска.
+
+Для запроса снимка Telegram достаточно одной команды. Снимается текущий экран приложения, выбор чата по имени пока недоступен. Даша проверяет исходное окно, наличие голосового режима, единственного вложения с именем снимка и свободного поля. Если проверка не пройдена, Даша сообщает, на каком этапе остановилась. Нажатие кнопки отправки само по себе не подтверждает доставку. При отсутствии подтверждения проверьте вложение и кнопку отправки. Даша распознаёт «Избранное» через меню Telegram и проверяет заголовок перед отправкой.
+
+## Энергопотребление
+
+Спросите голосом «Какое сейчас энергопотребление телефона?». Команда `POWER` (в JSON-RPC `android.get_power_consumption`) возвращает оценку средней мощности всего телефона в ваттах за последние 15 секунд. Уровень заряда в процентах остаётся отдельной командой. Результат также виден в «Управлении».
+
+Пока работает контроль, Даша примерно раз в секунду получает [ток аккумулятора](https://developer.android.com/reference/android/os/BatteryManager#BATTERY_PROPERTY_CURRENT_NOW) и использует последнее [напряжение](https://source.android.com/docs/core/perf/health/implementation-2-1), которое сообщил Android. Для каждой точки Даша умножает модуль тока в амперах на напряжение в вольтах и усредняет мощность с учётом времени между измерениями. По запросу берёт дополнительное показание. Измерения хранятся в памяти до остановки контроля. Точность зависит от датчиков и частоты обновления данных на телефоне.
+
+Первый запрос после запуска или отключения зарядки дождётся полного интервала. При пропуске более 2,5 секунды отсчёт начинается заново. При внешнем питании или недоступных показаниях Даша объяснит причину. Для сравнения режимов отключите зарядку и дайте телефону поработать в каждом режиме хотя бы 15 секунд. Даша предупредит, если в измерение попала смена карманного режима.
+
+## Снимок из уведомления
+
+На Android 14 и новее откройте нужное окно и нажмите «Снимок в ChatGPT» в уведомлении. Даша передаст один снимок окна как вложение. Проверьте вложение перед отправкой. Защищённые окна могут быть недоступны. Ссылка на JPEG в памяти действует до двух минут и отзывается при остановке. ChatGPT может открыть новый разговор и сохранить свою копию изображения.
+
+[Исходники версии 26](archive/) сохранены отдельно от приложения. [Проверка на телефоне](TODO.md).
 
 ## Build and publish
 
@@ -14,18 +58,8 @@ Before **every build**, read the current `APK_VPS_UPLOAD.md` in `oddsouls/myapk`
 
 Dasha uses package `com.oddsouls.dasha` on Android 8.0 and later. The current signing certificate SHA-256 is `158ebf79c46a674bd83f298c12e8d69952a12b1d1f94e7c6a74800e53edb4658`, verified against release dasha-f45c75bd6079. The old branch asset v4 has a different signer. Never uninstall an existing app automatically or regenerate the signing key.
 
-Use JDK 17, Gradle 8.9 or compatible, SDK 35 and build-tools 35.0.0. The workstation key and password are stored privately under `~/.local/share/dasha-signing`. External signing uses DASHA_KEYSTORE, DASHA_KEYSTORE_PASSWORD, DASHA_KEY_ALIAS and DASHA_KEY_PASSWORD. Keep all credentials outside Git.
+Use JDK 17, Gradle 8.13 or compatible, SDK 36 and build-tools 35.0.0. The workstation key and password are stored privately under `~/.local/share/dasha-signing`. External signing uses DASHA_KEYSTORE, DASHA_KEYSTORE_PASSWORD, DASHA_KEY_ALIAS and DASHA_KEY_PASSWORD. Keep all credentials outside Git.
 
-After assigning the version, run `bash build.sh` for the signed release. Run `bash build-and-publish.sh` to publish the already built APK over SSH. It checks the package, version and signer and verifies both files in the Dasha directory on VDSina. To retry a transfer use the same verified file without rebuilding.
+Run `bash build.sh` for the signed release. After checking SSH and signatures, the script increments the highest assigned integer from Gradle, local release APKs and the published APK by one. Settings, Android's version name and the APK filename use that number. Keep the assigned number in Gradle even after a failed build. For CI, supply the expected next number and record any unpublished CI assignment in Gradle before another build.
 
-## System assistant experiment (Android 12+)
-
-From Dasha Settings choose **Назначить Дашу голосовым помощником (тест)**, confirm the Android role picker, or use **Открыть системные настройки помощника** to choose the default digital assistant manually. Dasha never changes the default app itself. Check all three diagnostics: assistant role held, active voice interaction service, and shortcut host permission. A role alone can be insufficient.
-
-With the phone unlocked, invoke the system assistant using its system gesture first. Then try the headset button. If a real system assistant invocation reaches the service, it opens Dasha's existing ChatGPT-first launch flow; the last voice-session and activity invocation diagnostics show the handoff separately. The app does not collect audio or assist screenshots. Android 11 and older keep the activity-based fallback to avoid replacing their system recognizer.
-
-Vivo/OriginOS headset routing can still be OEM-specific: if the system gesture works but the headset does not increment the last session time, check the device's headset/BlueLM assistant mapping. This is a device-test requirement, not proof that the headset now works. Restore the prior assistant from Android settings if needed.
-
-## Device test
-
-On Vivo X300, test both modes with voice and MCP stopped and already running. Check the notification, tile and persisted mode after restarting. See TODO.md for the device checklist.
+Run `bash build-and-publish.sh` to publish the already built APK over SSH. It checks the package, version and signer and verifies both files in the Dasha directory on VDSina. To retry a transfer use the same verified file without rebuilding.

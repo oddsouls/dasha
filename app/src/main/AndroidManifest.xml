@@ -2,20 +2,34 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
-    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
-    <uses-permission android:name="android.permission.INTERNET"/>
-    <queries><package android:name="com.openai.chatgpt"/><package android:name="com.google.android.apps.bard"/><package android:name="org.telegram.messenger"/><package android:name="com.danielealbano.androidremotecontrolmcp"/></queries>
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN"/>
+            <category android:name="android.intent.category.LAUNCHER"/>
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN"/>
+            <category android:name="android.intent.category.HOME"/>
+        </intent>
+        <package android:name="com.openai.chatgpt"/>
+        <package android:name="com.google.android.apps.bard"/>
+        <package android:name="org.telegram.messenger"/>
+    </queries>
     <application android:label="Даша" android:icon="@drawable/dasha_icon"
         android:allowBackup="false" android:theme="@android:style/Theme.Material.Light.NoActionBar">
-        <provider android:name="rikka.shizuku.ShizukuProvider" android:authorities="com.oddsouls.dasha.shizuku" android:multiprocess="false" android:exported="true" android:permission="android.permission.INTERACT_ACROSS_USERS_FULL"/>
-        <service android:name=".ModeTile" android:label="Даша" android:icon="@drawable/ic_dasha_notification" android:exported="true" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
-            <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE"/></intent-filter>
+        <activity android:name=".ChargeActivity" android:label="@string/charge_shortcut" android:exported="false"/>
+        <activity android:name=".CompanionActivity" android:exported="false"/>
+        <activity android:name=".ToolSuggestionsActivity" android:exported="false"/>
+        <provider android:name=".ShotProvider" android:authorities="com.oddsouls.dasha.shot"
+            android:exported="false" android:grantUriPermissions="true"/>
+        <service android:name=".ResidentService" android:exported="false" android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-started ChatGPT voice monitoring and proximity-based pocket mode"/>
         </service>
-        <service android:name=".ResidentService" android:exported="false" android:foregroundServiceType="specialUse"><property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User-enabled persistent voice assistant readiness"/></service>
-        <receiver android:name=".BootReceiver" android:exported="false"><intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/></intent-filter></receiver>
         <activity android:name=".MainActivity" android:launchMode="singleTask" android:exported="true">
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts"/>
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
