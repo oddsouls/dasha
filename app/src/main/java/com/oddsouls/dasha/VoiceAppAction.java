@@ -8,7 +8,7 @@ import java.util.function.BiConsumer;
 
 /** Waits for the requested app to become visible and acts on one validated window. */
 final class VoiceAppAction implements Runnable {
-    enum Mode { OPEN, CAPTURE, TYPE }
+    enum Mode { OPEN, CAPTURE, TYPE, FILE, DEEP_CAPTURE }
 
     private final VoiceLaunchService service;
     private final Mode mode;
@@ -52,7 +52,12 @@ final class VoiceAppAction implements Runnable {
 
     static void start(VoiceLaunchService service, Mode mode, String pkg, String text, int origin,
                       BiConsumer<String, Boolean> result) {
-        if (mode == Mode.CAPTURE && Build.VERSION.SDK_INT < 34) {
+        if (mode == Mode.FILE) {
+            if (Build.VERSION.SDK_INT >= 34) WindowShot.attachFile(service, origin, text, result);
+            else result.accept("Для отправки файла нужен Android 14 или новее.", false);
+            return;
+        }
+        if ((mode == Mode.CAPTURE || mode == Mode.DEEP_CAPTURE) && Build.VERSION.SDK_INT < 34) {
             result.accept("Для снимка отдельного окна нужен Android 14 или новее.", false);
             return;
         }
@@ -133,8 +138,8 @@ final class VoiceAppAction implements Runnable {
                 finish("Проверка окна. " + ui.blockReason);
                 return;
             }
-            if (mode == Mode.CAPTURE) {
-                if (Build.VERSION.SDK_INT >= 34) WindowShot.forVoice(service, ui, origin, result);
+            if (mode == Mode.CAPTURE || mode == Mode.DEEP_CAPTURE) {
+                if (Build.VERSION.SDK_INT >= 34) WindowShot.forVoice(service, ui, origin, mode == Mode.DEEP_CAPTURE, result);
                 else finish("Для снимка нужен Android 14 или новее.");
                 return;
             }

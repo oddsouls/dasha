@@ -51,6 +51,36 @@ public class VoicePolicyTest {
         assertEquals(VoicePolicy.Step.LINK, policy.decide(11000,true,false,false,false,false,true));
     }
 
+    @Test public void emptyVivoTranscriptRecoversInPlaceWithoutRepeatedTaps() {
+        for (boolean auto : new boolean[] {false, true}) {
+            VoicePolicy.Transcript t = new VoicePolicy.Transcript();
+            assertFalse(t.toggle(1, 0, auto, false, false, false, false, true));
+            assertFalse(t.toggle(1, 500, auto, false, true, false, false, true));
+            assertTrue(t.toggle(1, 1000, auto, false, true, false, false, true));
+            t.clicked(false, 1000);
+            assertFalse(t.toggle(1, 1100, auto, false, true, false, false, true));
+            assertTrue(t.toggle(1, 1250, auto, false, true, false, true, false));
+            t.clicked(true, 1250);
+            assertFalse(t.toggle(1, 1400, auto, false, true, false, true, false));
+            assertFalse(t.toggle(1, 1550, auto, false, true, true, false, true));
+            assertFalse(t.toggle(1, 9500, auto, false, true, true, false, true));
+        }
+    }
+
+    @Test public void respectManualFocusAndNeverToggleOverDraftOrVisibleHistory() {
+        VoicePolicy.Transcript t = new VoicePolicy.Transcript();
+        assertFalse(t.toggle(1, 500, false, false, true, false, true, false));
+        assertFalse(t.toggle(1, 600, true, true, true, false, true, false));
+        assertTrue(t.toggle(1, 700, true, false, true, false, true, false));
+        assertFalse(t.toggle(1, 800, true, false, true, false, false, true));
+        assertFalse(t.toggle(1, 1300, true, true, true, false, false, true));
+        assertFalse(t.toggle(1, 1900, true, false, true, true, false, true));
+        assertFalse(t.toggle(1, 2400, true, false, true, false, false, true));
+        assertFalse(t.toggle(2, 3000, true, false, true, false, false, true));
+        t.clicked(false, 3000);
+        assertFalse(t.toggle(3, 3400, false, false, true, false, true, false));
+    }
+
     @Test public void fileChipBlocksAutomaticChatMessages() {
         assertTrue(VoicePolicy.attachment("Remove 000-Dasha-Test-6703"));
         assertTrue(VoicePolicy.attachment("Remove"));

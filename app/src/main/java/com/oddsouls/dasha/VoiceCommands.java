@@ -27,6 +27,10 @@ final class VoiceCommands {
         this.service = service;
     }
 
+    boolean setupSent(int window) {
+        return initialized && conversation == window && !refreshInstructions;
+    }
+
     void refreshInstructions() {
         refreshInstructions = true;
         retryAt = 0;
@@ -224,6 +228,17 @@ final class VoiceCommands {
                 complete(command, stored ? "Предложения сохранены в меню Даши."
                         : "Список переполнен или недоступен. Предложения не сохранены.", stored);
                 break;
+            case DEEPSEEK:
+            case DEEPSEEK_REPLY:
+            case DEEPSEEK_FILE:
+                running = true;
+                service.beginExternal(181_000);
+                DeepSeekFlow.start(service, command.tool == VoiceCommand.Tool.DEEPSEEK ? command.text : null,
+                        command.tool == VoiceCommand.Tool.DEEPSEEK_FILE ? command.text : null, (report, success) -> {
+                            service.returnToChat(DeepSeekFlow.PACKAGE);
+                            complete(command, report, success);
+                        });
+                break;
             case GEMINI_REPLY:
                 running = true;
                 service.beginExternal(181_000);
@@ -265,18 +280,24 @@ final class VoiceCommands {
                     complete(command, report, success);
                 });
                 break;
+            case FILE:
             case OPEN:
+            case DEEPSEEK_SHOT:
             case SCREENSHOT:
             case TYPE:
                 running = true;
                 VoiceAppAction.Mode mode = command.tool == VoiceCommand.Tool.OPEN ? VoiceAppAction.Mode.OPEN
-                        : command.tool == VoiceCommand.Tool.TYPE ? VoiceAppAction.Mode.TYPE : VoiceAppAction.Mode.CAPTURE;
+                        : command.tool == VoiceCommand.Tool.TYPE ? VoiceAppAction.Mode.TYPE
+                        : command.tool == VoiceCommand.Tool.FILE ? VoiceAppAction.Mode.FILE
+                        : command.tool == VoiceCommand.Tool.DEEPSEEK_SHOT ? VoiceAppAction.Mode.DEEP_CAPTURE
+                        : VoiceAppAction.Mode.CAPTURE;
                 if (mode == VoiceAppAction.Mode.OPEN) rememberedPackage = null;
-                if (command.app == null && rememberedPackage == null) {
+                if (mode != VoiceAppAction.Mode.FILE && command.app == null && rememberedPackage == null) {
                     complete(command, "Нет выбранного приложения. Сначала попросите открыть нужное приложение.", false);
                     break;
                 }
-                String pkg = command.app == null ? rememberedPackage : VoiceApps.resolve(service, command.app);
+                String pkg = mode == VoiceAppAction.Mode.FILE ? VoiceLaunchService.CHAT
+                        : command.app == null ? rememberedPackage : VoiceApps.resolve(service, command.app);
                 if (pkg == null) {
                     complete(command, "Выбор приложения. Не найдено единственное совпадение. Уточните название по списку приложений.", false);
                     break;
@@ -293,9 +314,21 @@ final class VoiceCommands {
 
     private void complete(VoiceCommand command, String report, boolean success) {
         running = false;
+        if (report == null) {
+            // No answer yet. Do not start a new voice turn or replay the request.
+            id = UUID.randomUUID().toString().substring(0, 8);
+            retryAt = 0;
+            ResidentService.checkNow();
+            return;
+        }
         if (command.error != null) ResidentService.toolError("Ошибка запроса. " + command.error);
         else if (!success) ResidentService.toolError(report);
-        result = command.reply(report, success);
+        // An attachment already is the result. A second message makes voice answer twice.
+        if (success && (command.tool == VoiceCommand.Tool.SCREENSHOT || command.tool == VoiceCommand.Tool.FILE)) {
+            id = UUID.randomUUID().toString().substring(0, 8);
+        } else {
+            result = command.reply(report, success);
+        }
         retryAt = 0;
         ResidentService.checkNow();
     }

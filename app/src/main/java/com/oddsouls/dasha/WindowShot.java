@@ -19,6 +19,7 @@ final class WindowShot {
     private final int origin;
     private final BiConsumer<String, Boolean> result;
     private String pkg;
+    private boolean toDeepSeek;
     private ShotPicker picker;
     private ShotDownload download;
     private long attachmentDeadline;
@@ -50,12 +51,27 @@ final class WindowShot {
         current = null;
     }
 
-    static void forVoice(VoiceLaunchService service, WindowUi target, int origin, BiConsumer<String, Boolean> result) {
+    static void forVoice(VoiceLaunchService service, WindowUi target, int origin, boolean deepSeek, BiConsumer<String, Boolean> result) {
         if (current != null) {
             result.accept("Даша ещё обрабатывает предыдущий снимок. Повторите запрос после его завершения.", false);
             return;
         }
-        new WindowShot(service, origin, result).capture(target, true);
+        WindowShot task = new WindowShot(service, origin, result);
+        task.toDeepSeek = deepSeek;
+        task.capture(target, true);
+    }
+
+    static void attachFile(VoiceLaunchService service, int origin, String filename, BiConsumer<String, Boolean> result) {
+        if (current != null) {
+            result.accept("Даша ещё обрабатывает вложение.", false);
+            return;
+        }
+        WindowShot task = new WindowShot(service, origin, result);
+        task.pkg = VoiceLaunchService.CHAT;
+        task.stage = "Файл из Загрузок в голосовой чат";
+        task.picker = new ShotPicker(service, origin, filename, true);
+        task.attachmentDeadline = android.os.SystemClock.elapsedRealtime() + 12500;
+        chatChanged();
     }
 
     static void request(VoiceLaunchService service) {
@@ -207,7 +223,15 @@ final class WindowShot {
                 download.create(bytes, ok -> {
                     if (!active()) return;
                     if (!ok) { fail("Не удалось создать временный JPEG в Загрузках."); return; }
-                    picker = new ShotPicker(service, origin, download.name);
+                    if (toDeepSeek) {
+                        ShotDownload temporary = download;
+                        download = null;
+                        cancel();
+                        service.beginExternal(181_000);
+                        DeepSeekFlow.start(service, null, temporary.name, result, temporary::delete);
+                        return;
+                    }
+                    picker = new ShotPicker(service, origin, download.name, false);
                     stage = "Вложение в голосовом чате";
                     attachmentDeadline = android.os.SystemClock.elapsedRealtime() + 12500;
                     if (!VoiceLaunchService.open(service, VoiceLaunchService.CHAT)) { fail("ChatGPT недоступен."); return; }
@@ -235,7 +259,7 @@ final class WindowShot {
             String reason = root == null ? "Окно приложения недоступно." : picker.advance(new WindowUi(root));
             if (reason == null) {
                 cancel();
-                result.accept("Снимок отправлен в этот чат. Расскажите, что видно на изображении.", true);
+                result.accept("Вложение передано в ChatGPT.", true);
                 return;
             }
             if (android.os.SystemClock.elapsedRealtime() >= attachmentDeadline) fail(reason);

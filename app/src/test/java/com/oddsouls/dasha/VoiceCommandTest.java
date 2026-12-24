@@ -161,6 +161,57 @@ public class VoiceCommandTest {
         assertTrue(Order.otherResults("Сообщения"));
     }
 
+    @Test public void commonSpokenReadingsHandlePunctuationAndWrappedLines() {
+        for (String q : new String[]{"А который час?", "Даша, скажи пожалуйста, сколько времени?",
+                "Даша, скажи, который\nчас?", "Который час, Дашка?"})
+            assertEquals(q, VoiceCommand.Tool.TIME, spoken(q).tool);
+        for (String q : new String[]{"Даша, сколько процентов батареи осталось?", "Сколько зарядки осталось?",
+                "Дашка, какой заряд\nтелефона?", "А какой заряд аккумулятора? Даша, ты тут?"})
+            assertEquals(q, VoiceCommand.Tool.BATTERY, spoken(q).tool);
+        assertNull(spoken("Не говори сколько времени"));
+        assertNull(spoken("Сколько времени требуется для зарядки?"));
+        assertNull(spoken("Заряд на телефоне?\nНе надо"));
+    }
+
+    @Test public void fileNeedsAnExactNameAndDestination() {
+        VoiceCommand c = spoken("Отправь файл Маяк 15.pdf из Загрузок в ChatGPT");
+        assertEquals(VoiceCommand.Tool.FILE, c.tool);
+        assertEquals("Маяк 15.pdf", c.text);
+        assertTrue(c.tool.switchesApp());
+        assertNull(spoken("Отправь файл ../Документ.pdf"));
+        assertNull(spoken("Отправь файл файл.pdf в телегу"));
+        assertNull(spoken("Отправь файл что-нибудь"));
+        assertNull(spoken("Пришли файл *.pdf"));
+        assertNull(spoken("Пришли файл ключ.apk"));
+    }
+
+    @Test public void dimaUsesOnlyExplicitDeepSeekRequests() {
+        VoiceCommand c = spoken("Дашка, спроси у Димы про новости");
+        assertEquals(VoiceCommand.Tool.DEEPSEEK, c.tool);
+        assertEquals("про новости", c.text);
+        assertEquals("«Уже?  Да!»", spoken("Спроси у DeepSeek: «Уже?  Да!»").text);
+        assertEquals(VoiceCommand.Tool.DEEPSEEK_REPLY, spoken("Прочитай последний ответ Димы").tool);
+        assertEquals("DeepSeek", spoken("Сделай скриншот Димы").app);
+        assertEquals("DeepSeek", spoken("Открой Дипсик").app);
+        c = spoken("Отправь Диме файл 000-Dasha-Test-6703.pdf");
+        assertEquals(VoiceCommand.Tool.DEEPSEEK_FILE, c.tool);
+        assertEquals("000-Dasha-Test-6703.pdf", c.text);
+        assertEquals(VoiceCommand.Tool.FILE, spoken("Пришли файл Ответ.pdf от Димы в ChatGPT").tool);
+        c = spoken("Передай скриншот калькулятора Диме");
+        assertEquals(VoiceCommand.Tool.DEEPSEEK_SHOT, c.tool);
+        assertEquals("калькулятора", c.app);
+        assertEquals("Telegram", spoken("Отправь Диме скриншот телеги").app);
+        assertNull(spoken("Не отправляй Диме вопрос"));
+        assertNull(spoken("Отправь Диме файл ../чужой.pdf"));
+        assertNull(spoken("Отправь Диме файл"));
+        assertEquals(VoiceCommand.Tool.CHAT_SEND, spoken("Отправь в чат Дима текст Привет").tool);
+        VoiceText.Scan scan = new VoiceText.Scan();
+        scan.observe("Phone commands. Дима", 30, 30, 1);
+        scan.observe("Спроси у Димы про новости", 30, 900, 2);
+        assertTrue(scan.receiptVisible());
+        assertEquals(VoiceCommand.Tool.DEEPSEEK, scan.request("Даша", ID, 0, false).tool);
+    }
+
     @Test public void speechRepairsAreLimitedToTime() {
         assertEquals(VoiceCommand.Tool.TIME, spoken("Дашка , какой который час ? Дашка, ты тут").tool);
         assertEquals(VoiceCommand.Tool.TIME, spoken("Дашка , какой который час ?\nДашка, ты тут").tool);

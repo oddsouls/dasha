@@ -58,8 +58,11 @@ final class TelegramCopy implements Runnable {
             return;
         }
         if (SystemClock.elapsedRealtime() >= deadline) {
-            end(expected == null && search != null ? "Не нашла чат с указанным названием и доступным сообщением."
-                    : expected == null ? "Откройте чат Telegram с видимым входящим ответом."
+            if (expected == null && search == null) {
+                end(null, false);
+                return;
+            }
+            end(expected == null ? "Не нашла чат с указанным названием и доступным сообщением."
                     : "Не удалось выделить одно сообщение и найти «Копировать» в верхней панели.", false);
             return;
         }

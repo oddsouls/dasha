@@ -9,6 +9,42 @@ final class VoicePolicy {
     private int attempts;
     private boolean triedButton;
 
+    // On Vivo the small orb can reappear with no transcript tree at all.
+    // Enter focus once, then leave it only after observing the large orb.
+    static final class Transcript {
+        private int window = -1;
+        private long emptySince = -1, retryAt, restoringUntil;
+        private boolean clickedLarge;
+
+        boolean toggle(int id, long now, boolean automatic, boolean busy, boolean setupSent,
+                       boolean history, boolean large, boolean small) {
+            if (id != window) {
+                window = id;
+                emptySince = -1;
+                restoringUntil = retryAt = 0;
+            }
+            if (busy || history && !large || !small && !large) {
+                emptySince = -1;
+                if (history && small) restoringUntil = 0;
+                return false;
+            }
+            if (large) {
+                emptySince = -1;
+                return (automatic || now < restoringUntil) && (!clickedLarge || now >= retryAt);
+            }
+            if (!setupSent || now < retryAt) return false;
+            if (emptySince < 0) emptySince = now;
+            return now - emptySince >= 400;
+        }
+
+        void clicked(boolean large, long now) {
+            clickedLarge = large;
+            emptySince = -1;
+            retryAt = now + (large ? 6000 : 3000);
+            if (!large) restoringUntil = now + 8000;
+        }
+    }
+
     static boolean active(String s) {
         switch (s.trim().toLowerCase(Locale.ROOT)) {
             case "turn microphone off": case "mute microphone": case "end voice conversation":

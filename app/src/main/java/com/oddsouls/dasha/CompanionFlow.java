@@ -21,7 +21,7 @@ final class CompanionFlow implements Runnable {
     private final Order order;
     private final boolean readOnly;
     private final java.util.function.BiConsumer<String, Boolean> voiceResult;
-    private final long deadline;
+    private long deadline;
     private TelegramSearch search;
     private boolean openedMenu, backedOut;
     private final ChargeExchange exchange = new ChargeExchange();
@@ -139,7 +139,7 @@ final class CompanionFlow implements Runnable {
     private void end(String reason) { end(reason, false); }
 
     private void end(String reason, boolean success) {
-        cancel(reason);
+        cancel(reason == null ? "" : reason);
         if (voiceResult == null) {
             Toast.makeText(service, reason, Toast.LENGTH_LONG).show();
         } else {
@@ -155,8 +155,10 @@ final class CompanionFlow implements Runnable {
         }
         long now = SystemClock.elapsedRealtime();
         if (now >= deadline) {
-            if (voiceResult != null && !order.telegram)
-                end(clicked || readOnly ? "За три минуты не удалось скопировать ответ Gemini. Повторно не отправляю." : "Не удалось ввести вопрос в Gemini.");
+            if (voiceResult != null && !order.telegram) {
+                if (clicked || readOnly) end(null, false);
+                else end("Не удалось ввести вопрос в Gemini.");
+            }
             else if (voiceResult != null)
                 end(clicked ? "Telegram принял нажатие «Отправить». Появление записи не подтверждено."
                         : search != null ? "В Telegram не найден один местный чат с таким заголовком. Отправки не было."
@@ -257,7 +259,13 @@ final class CompanionFlow implements Runnable {
             return;
         }
         if (clicked || readOnly) {
-            String result = tracker.observe(page.response, ui.generating, now);
+            boolean generating = ui.generating || !order.telegram && ui.has(ReplyTracker::geminiBusy);
+            if (voiceResult != null && !order.telegram && generating && deadline - now < 60_000) {
+                // Keep both watchdogs alive while the same Gemini window is still generating.
+                deadline = now + 180_000;
+                service.beginExternal(181_000);
+            }
+            String result = tracker.observe(page.response, generating, now);
             if (result == null) {
                 status = "Жду видимый ответ. Оставьте чат открытым.";
                 return;

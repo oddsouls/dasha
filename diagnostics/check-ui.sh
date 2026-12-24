@@ -89,6 +89,7 @@ class ReplyClipboardActivity {
 }
 class CompanionActivity { static void preview(Object c,Order o){} static void show(Object c){} }
 class VoiceLaunchService extends android.content.Context {
+ void beginExternal(long timeout){}
  static final String CHAT = "com.openai.chatgpt";
  static VoiceLaunchService instance; int taps; public boolean dispatchGesture(Object g,Object cb,Object h){taps++;return true;}
  static VoiceLaunchService connected(){return instance;}

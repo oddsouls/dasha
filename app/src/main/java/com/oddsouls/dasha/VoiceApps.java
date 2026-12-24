@@ -31,9 +31,13 @@ final class VoiceApps {
         String name = request.trim();
         if (apps.containsKey(name)) return name;
         if ("Телеграм".equalsIgnoreCase(name) || "Телеграмм".equalsIgnoreCase(name)) name = "Telegram";
+        if ("DeepSeek".equalsIgnoreCase(name) && apps.containsKey(DeepSeekFlow.PACKAGE)) return DeepSeekFlow.PACKAGE;
         if ("Gemini".equalsIgnoreCase(name) && apps.containsKey(CompanionFlow.GEMINI)) return CompanionFlow.GEMINI;
         if ("Telegram".equalsIgnoreCase(name) && apps.containsKey("org.telegram.messenger"))
             return "org.telegram.messenger";
+        if (name.equalsIgnoreCase("калькулятор") || name.equalsIgnoreCase("калькулятора") || name.equalsIgnoreCase("calculator")) {
+            if (apps.containsKey("com.android.bbkcalculator")) return "com.android.bbkcalculator";
+        }
         String match = null;
         for (Map.Entry<String, String> app : apps.entrySet()) {
             if (!app.getValue().equalsIgnoreCase(name)) continue;

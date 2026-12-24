@@ -10,6 +10,9 @@ final class ShotPicker {
     private final VoiceLaunchService service;
     private final int origin;
     private final String filename;
+    private final boolean existingFile;
+    private boolean captionWritten;
+    private static final String CAPTION = "Результат Даши. Опиши снимок один раз, кратко.";
     private int step, scrolls;
     private long scrollAt;
     private int managerWindow = -1;
@@ -20,10 +23,11 @@ final class ShotPicker {
     private long tapTime;
     private int menuAttempts;
 
-    ShotPicker(VoiceLaunchService service, int origin, String filename) {
+    ShotPicker(VoiceLaunchService service, int origin, String filename, boolean existingFile) {
         this.service = service;
         this.origin = origin;
         this.filename = filename;
+        this.existingFile = existingFile;
     }
 
     private boolean menu(WindowUi ui, String... names) {
@@ -111,6 +115,14 @@ final class ShotPicker {
         list.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD);
     }
 
+    static ShotPicker downloads(VoiceLaunchService service, String filename) {
+        ShotPicker picker = new ShotPicker(service, -1, filename, true);
+        picker.step = 3;
+        return picker;
+    }
+
+    boolean selected() { return step == 7; }
+
     boolean sent() { return step == 8; }
 
     String advance(WindowUi ui) {
@@ -125,13 +137,13 @@ final class ShotPicker {
                 && SystemClock.elapsedRealtime() - tapTime >= 480 && menuAttempts < 7) step = 1;
         if (step >= 3 && step <= 6) {
             if (!MANAGER.equals(ui.pkg)) return "Не открылся системный выбор файлов Vivo.";
-            if (step < 6) managerWindow = ui.id;
+            if (managerWindow < 0) managerWindow = ui.id;
             if (managerWindow != ui.id) return "Окно выбора файла сменилось.";
             boolean selected = ui.hasLabel(s -> s.matches(".*\\(1/[1-9][0-9]*\\)\\s*$"));
             if (step == 6) {
                 if (selected && ui.hasLabel(filename::equals))
                     press(ui, "/bt_finish", s -> "Done".equals(s) || "Готово".equals(s));
-                return "Не удалось подтвердить выбор одного снимка.";
+                return "Не удалось подтвердить выбор одного файла.";
             }
             if (selected || ui.hasLabel(s -> s.matches(".*\\([1-9][0-9]*/[1-9][0-9]*\\)\\s*$")))
                 return "В окне уже выбраны файлы.";
@@ -149,12 +161,13 @@ final class ShotPicker {
                     step = 3;
                     return "Не открылся раздел памяти телефона.";
                 }
-                if (ui.hasLabel(filename::equals)) step++;
+                if (ui.hasLabel(s -> "Download".equals(s) || "Загрузки".equals(s))
+                        && ui.hasLabel(filename::equals)) step++;
                 else file(ui, "Download");
                 return "Не найден каталог Download.";
             }
             if (ui.hasLabel(s -> "Download".equals(s) || "Загрузки".equals(s))) file(ui, filename);
-            return "В Загрузках не найден снимок с ожидаемым именем.";
+            return "В Загрузках не найден файл с ожидаемым именем.";
         }
         if (!VoiceLaunchService.CHAT.equals(ui.pkg)) return "Не удалось вернуться в ChatGPT.";
         if (step == 1) {
@@ -183,7 +196,7 @@ final class ShotPicker {
                     || VoicePolicy.attachment(WindowUi.text(n.getText()))) files++;
         boolean voice = ui.has(VoicePolicy::active) || ui.has(VoicePolicy::muted);
         if (sent()) return files == 0 && voice ? null : "Отправка запрошена, подтверждения пока нет. Повтора не будет.";
-        if (ui.draft || ui.generating) return "Поле ChatGPT занято.";
+        if (ui.draft && !captionWritten || ui.generating) return "Поле ChatGPT занято.";
         if (step == 0) {
             if (!voice || files != 0) return "Не видно исходного голосового режима с пустым полем.";
             press(ui, "Attachment", "Вложение", "Прикрепить");
@@ -193,11 +206,30 @@ final class ShotPicker {
         if (files != 1 || !ui.hasLabel(s -> "toggle focus mode".equalsIgnoreCase(s)
                 || "Переключить режим фокусировки".equalsIgnoreCase(s)) && !voice)
             return "Не удалось подтвердить одно вложение в исходном голосовом чате.";
+        if (existingFile && !ui.hasLabel(s -> filename.equals(s) || ("Remove " + filename).equals(s)
+                || ("Удалить " + filename).equals(s)))
+            return "ChatGPT не подтвердил точное имя вложения. Файл не отправлен.";
+        AccessibilityNodeInfo editor = null;
+        for (AccessibilityNodeInfo node : ui.nodes) {
+            if (!node.isEditable()) continue;
+            if (editor != null) return "Несколько полей ввода. Вложение не отправлено.";
+            editor = node;
+        }
+        // A single captioned image avoids an extra turn in the voice conversation.
+        if (!existingFile && !captionWritten && editor != null && ui.valid(service, editor)
+                && WindowUi.contents(editor).isEmpty()) {
+            android.os.Bundle args = new android.os.Bundle();
+            args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, CAPTION);
+            captionWritten = editor.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
+            if (captionWritten) return "Проверяю подпись снимка.";
+        }
+        if (captionWritten && (!ui.valid(service, editor) || !CAPTION.equals(WindowUi.contents(editor))))
+            return "Подпись изменилась. Снимок не отправлен.";
         AccessibilityNodeInfo send = ui.button(ChargeExchange::sendLabel);
-        if (!ui.valid(service, send)) return "Снимок выбран. Жду доступную кнопку отправки.";
+        if (!ui.valid(service, send)) return "Файл выбран. Жду доступную кнопку отправки.";
         step++;
         if (!send.performAction(AccessibilityNodeInfo.ACTION_CLICK))
             throw new IllegalStateException("Send rejected");
-        return "Не удалось подтвердить отправку снимка.";
+        return "Не удалось подтвердить отправку файла.";
     }
 }

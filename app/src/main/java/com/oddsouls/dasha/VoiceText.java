@@ -9,6 +9,7 @@ final class VoiceText {
     static final String DEFAULT_WORD = "Даша";
     private static final Pattern WORD = Pattern.compile("[a-zA-Zа-яА-ЯёЁ]{2,24}");
     private static final String TG = "(?:(?:telegram|телеграмм?)(?:е|а|у)?|телег[аиеу])";
+    private static final String DEEP = "(?:deep[ -]?seek|дип[ -]?сик(?:а|е|у)?|дим(?:а|ы|у|е))";
     private static final String GEM = "(?:gemini|джемини|джиминай|джеминай|гемини)";
     private static final int FLAGS = Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE;
     private static final String CHAT = "(?:(?:в |из )?" + TG + " )?(?:в |из )?чат(?:е|а)? +";
@@ -28,6 +29,14 @@ final class VoiceText {
     private static final Pattern GEMINI = Pattern.compile(
             "^(?:спроси (?:у )?|(?:узнай|уточни|выясни) у |передай |отправь (?:в )?|напиши (?:в )?)"
             + "(?:" + GEM + "|" + ZHANNA + ")[:,]? +(.+)$", FLAGS);
+    private static final Pattern ASK_DEEP = Pattern.compile(
+            "^(?:спроси (?:у )?|(?:узнай|уточни|выясни) у |передай |отправь (?:в )?|напиши (?:в )?)"
+            + DEEP + "[:,]? +(.+)$", FLAGS);
+    private static final Pattern DEEP_ATTACHMENT = Pattern.compile(
+            "^(?:отправь|передай|пришли) (?:(?:в )?" + DEEP
+            + " (файл|скриншот|снимок(?: экрана)?) (.+?)|(файл|скриншот|снимок(?: экрана)?) (.+?) (?:в )?"
+            + DEEP + ")[.!]?$", FLAGS);
+
     private static final Pattern DATE_ORDER = Pattern.compile(
             "^(?:отправь|пошли|напиши|сохрани|запиши) (?:в " + TG + "(?: в избранное)?"
             + "|в (?:избранное|со ?хран[её]нные сообщения)(?: (?:в )?" + TG + ")?"
@@ -59,6 +68,11 @@ final class VoiceText {
         return true;
     }
 
+    private static final Pattern FILE = Pattern.compile(
+            "^(?:прикрепи|пришли|передай|отправь) (?:в (?:этот чат|chatgpt) )?файл "
+            + "([\\p{L}\\p{N}][\\p{L}\\p{N} _()-]{0,100}\\.(?:pdf|txt|jpg|jpeg|png))"
+            + "(?: из загрузок| от димы| из (?:deepseek|дипсика))?(?: в (?:этот чат|chatgpt))?[.!]?$", FLAGS);
+
     private static final Pattern TYPE = Pattern.compile(
             "^(?:введи|напечатай|впиши)(?: в (" + TG + "|" + GEM + "))?(?: текст)?[:,]? +(.+)$", FLAGS);
     private static final Pattern OPEN = Pattern.compile("^(?:открой|запусти) (?:приложение )?(.{1,160})$", FLAGS);
@@ -71,6 +85,7 @@ final class VoiceText {
         if (s == null) return null;
         if (s.matches("(?iu)" + TG)) return "Telegram";
         if (s.matches("(?iu)" + GEM)) return "Gemini";
+        if (s.matches("(?iu)" + DEEP)) return "DeepSeek";
         return s;
     }
 
@@ -91,14 +106,32 @@ final class VoiceText {
         if (text == null || text.length() > 3200) return null;
         if (text.contains("\n") || text.contains("\r")) {
             String spoken = withoutAddress(word, text).toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
-            return timeRequest(spoken) ? VoiceCommand.local(id, VoiceCommand.Tool.TIME, null, null) : null;
+            return reading(normalizeQuery(spoken), id);
         }
         // Match separators on a copy, then slice the original transcript at the same offset.
         String line = withoutAddress(word, text.replace('\u00a0', ' '));
         if (DATE_ORDER.matcher(line).matches()) return null;
         String trimmed = text.trim();
         String original = trimmed.substring(trimmed.length() - line.length());
-        Matcher m = CHAT_SEND.matcher(line);
+        Matcher m = DEEP_ATTACHMENT.matcher(line);
+        if (m.matches()) {
+            int index = m.group(1) != null ? 1 : 3;
+            String value = m.group(index + 1);
+            if ("файл".equalsIgnoreCase(m.group(index))) {
+                Matcher file = FILE.matcher("Пришли файл " + value);
+                if (!file.matches() || !value.equals(file.group(1))) return null;
+                return VoiceCommand.local(id, VoiceCommand.Tool.DEEPSEEK_FILE, null, value);
+            }
+            return VoiceCommand.local(id, VoiceCommand.Tool.DEEPSEEK_SHOT, target(value), null);
+        }
+        m = ASK_DEEP.matcher(line);
+        if (m.matches()) {
+            if (m.group(1).matches("(?iu)^(?:файл|скриншот|снимок)(?: .*)?$")) return null;
+            return VoiceCommand.local(id, VoiceCommand.Tool.DEEPSEEK, null, original.substring(m.start(1)));
+        }
+        m = FILE.matcher(line);
+        if (m.matches()) return VoiceCommand.local(id, VoiceCommand.Tool.FILE, null, original.substring(m.start(1), m.end(1)));
+        m = CHAT_SEND.matcher(line);
         if (m.matches()) return named(id, chatTitle(m.group(1)), original.substring(m.start(2)));
         m = SAVE.matcher(line);
         if (m.matches()) return VoiceCommand.local(id, VoiceCommand.Tool.SAVED, null, original.substring(m.start(1)));
@@ -122,23 +155,17 @@ final class VoiceText {
         if (m.matches()) return VoiceCommand.local(id, VoiceCommand.Tool.OPEN, target(m.group(1)), null);
         m = SHOT.matcher(line);
         if (m.matches()) return VoiceCommand.local(id, VoiceCommand.Tool.SCREENSHOT, target(m.group(1)), null);
-        String q = line.toLowerCase(Locale.ROOT).replace('ё', 'е').replaceAll("\\s+", " ")
-                .replaceFirst("^(?:скажи|проверь|узнай|покажи|подскажи|измерь|назови|запроси)(?: мне)?[, ]+", "")
-                .replaceFirst("^(?:еще раз|снова|повторно) ", "")
-                .replaceFirst("^(?:у даши|через дашу)[, ]+", "")
-                .replaceFirst(",? (?:у даши|через дашу)$", "");
+        String q = normalizeQuery(line);
+        VoiceCommand reading = reading(q, id);
+        if (reading != null) return reading;
         VoiceCommand.Tool tool;
-        if (q.matches("(?:прочитай|скопируй|покажи|получи|зачитай|передай|дай) (?:мне )?(?:последний )?ответ (?:из |в |от )?(?:" + GEM + "|жанны)"))
+        if (q.matches("(?:прочитай|скопируй|получи|зачитай|передай|дай) (?:мне )?(?:последний )?ответ (?:из |в |от )?" + DEEP))
+            tool = VoiceCommand.Tool.DEEPSEEK_REPLY;
+        else if (q.matches("(?:прочитай|скопируй|покажи|получи|зачитай|передай|дай) (?:мне )?(?:последний )?ответ (?:из |в |от )?(?:" + GEM + "|жанны)"))
             tool = VoiceCommand.Tool.GEMINI_REPLY;
         else if (q.matches("(?:прочитай|скопируй|зачитай|получи) (?:мне )?(?:в|из) " + TG + "(?: (?:последний ответ|последнее сообщение))?")
                 || q.matches("(?:(?:прочитай|скопируй|передай|зачитай|получи) (?:мне )?)?(?:последн(?:ий|ее) )?(?:ответ|сообщение) (?:из |в |от )?" + TG))
             tool = VoiceCommand.Tool.TELEGRAM_REPLY;
-        else if (timeRequest(q))
-            tool = VoiceCommand.Tool.TIME;
-        else if (q.matches("(?:а )?(?:(?:какой|каков|сколько|сколько процентов) )?(?:сейчас )?(?:уровень |процент )?(?:заряд[а]?|батарея)(?: (?:телефона|на телефоне|аккумулятора|батареи|батарейки|осталось|сейчас|в процентах|у телефона))*"))
-            tool = VoiceCommand.Tool.BATTERY;
-        else if (q.matches("(?:(?:какая|какое) )?(?:сейчас )?(?:(?:средняя|текущая|среднее|текущее) )?(?:мощность|энергопотребление|потребление(?: электроэнергии)?)(?: (?:телефона|на телефоне|за (?:15|пятнадцать) секунд|сейчас))*"))
-            tool = VoiceCommand.Tool.POWER;
         else if (q.matches("(?:список (?:установленных )?приложений|какие приложения установлены(?: на телефоне)?)"))
             tool = VoiceCommand.Tool.APPS;
         else if (q.matches("список команд(?: даши)?|что умеет даша")) return VoiceCommand.read("TOOLS D" + id, id);
@@ -146,10 +173,32 @@ final class VoiceText {
         return VoiceCommand.local(id, tool, null, null);
     }
 
+    private static String normalizeQuery(String line) {
+        return line.toLowerCase(Locale.ROOT).replace('ё', 'е').replaceAll("[\\s\\u00a0\\u202f]+", " ")
+                .replaceFirst("^(?:ну |а )", "")
+                .replaceFirst("^(?:скажи|проверь|узнай|покажи|подскажи|измерь|назови|запроси)(?: мне)?[, ]+", "")
+                .replaceFirst("^пожалуйста[, ]+", "")
+                .replaceFirst("^(?:еще раз|снова|повторно) ", "")
+                .replaceFirst("^(?:у даши|через дашу)[, ]+", "")
+                .replaceFirst("[ ?!.,…]+дашк?а\\s*[,!]?\\s+ты (?:тут|здесь|на связи)[ ?!.…]*$", "")
+                .replaceFirst("[ ?!.…]+$", "")
+                .replaceFirst(",? (?:у даши|через дашу|пожалуйста|дашк?а)$", "");
+    }
+
+    private static VoiceCommand reading(String q, String id) {
+        if (q.length() > 200) return null;
+        VoiceCommand.Tool tool;
+        if (timeRequest(q)) tool = VoiceCommand.Tool.TIME;
+        else if (q.matches("(?:(?:какой|каков|сколько|сколько процентов) )?(?:сейчас )?(?:осталось )?(?:уровень |процент )?(?:заряд[а]?|зарядки|батарея|батареи|батарейки|аккумулятора)(?: (?:телефона|на телефоне|аккумулятора|батареи|батарейки|осталось|сейчас|в процентах|у телефона))*"))
+            tool = VoiceCommand.Tool.BATTERY;
+        else if (q.matches("(?:(?:какая|какое) )?(?:сейчас )?(?:(?:средняя|текущая|среднее|текущее) )?(?:мощность|энергопотребление|потребление(?: электроэнергии)?)(?: (?:телефона|на телефоне|за (?:15|пятнадцать) секунд|сейчас))*"))
+            tool = VoiceCommand.Tool.POWER;
+        else return null;
+        return VoiceCommand.local(id, tool, null, null);
+    }
+
     private static boolean timeRequest(String q) {
-        String clean = q.replaceFirst("[ ?!.,…]+дашк?а\\s*[,!]?\\s+ты (?:тут|здесь|на связи)[ ?!.…]*$", "")
-                .replaceFirst("[ ?!.…]+$", "");
-        return clean.matches("(?:(?:какой[, ]+)?который (?:сейчас )?час|какой (?:сейчас )?час|сколько (?:сейчас )?времени|какое (?:сейчас )?время|время)(?: (?:на телефоне|сейчас|в телефоне))?");
+        return q.matches("(?:(?:какой[, ]+)?который (?:сейчас )?час|какой (?:сейчас )?час|сколько (?:сейчас )?врем(?:ени|я)|какое (?:сейчас )?время|время)(?: (?:на телефоне|сейчас|в телефоне))?");
     }
 
     private static VoiceCommand named(String id, String chat, String text) {
@@ -176,7 +225,7 @@ final class VoiceText {
         void observe(String text, int leftPercent, int y, int nodeId) {
             if (text == null || text.isEmpty()) return;
             if (leftPercent < 18) return;
-            if (text.startsWith("Dasha phone bridge.") || text.startsWith("Результат Даши.")
+            if (text.startsWith("Dasha phone bridge.") || text.startsWith("Phone commands.") || text.startsWith("Результат Даши.")
                     || text.startsWith("Ошибка Даши.") || text.startsWith(VoiceCommand.SPEECH_RULE))
                 receiptY = Math.max(receiptY, y);
             if (y < bottom) {

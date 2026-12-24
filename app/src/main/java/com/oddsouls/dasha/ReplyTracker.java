@@ -42,6 +42,12 @@ final class ReplyTracker {
                 || fragment.length() >= 24 && clean.contains(fragment));
     }
 
+    static boolean geminiBusy(String label) {
+        String s = label.trim().toLowerCase(Locale.ROOT);
+        return s.equals("stop generating") || s.equals("stop response") || s.equals("stop generating response")
+                || s.equals("остановить ответ") || s.equals("остановить генерацию") || s.equals("остановить генерацию ответа");
+    }
+
     static boolean geminiLabel(String value) {
         String s = value.toLowerCase(Locale.ROOT);
         return s.startsWith("ask gemini") || s.startsWith("enter a prompt")

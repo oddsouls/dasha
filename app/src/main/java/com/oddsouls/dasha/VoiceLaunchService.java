@@ -24,7 +24,7 @@ public final class VoiceLaunchService extends AccessibilityService {
     private static VoiceLaunchService instance;
     private View pocketMask;
     private boolean voiceWasVisible;
-    private long nextTranscriptAttempt;
+    private VoicePolicy.Transcript transcript = new VoicePolicy.Transcript();
     private boolean external;
     private final Runnable externalTimeout = () -> {
         if (!external || instance != this) return;
@@ -212,6 +212,7 @@ public final class VoiceLaunchService extends AccessibilityService {
         back.clear();
         policy = new VoicePolicy();
         commands = new VoiceCommands(this);
+        transcript = new VoicePolicy.Transcript();
         voiceWasVisible = false;
         launchPending = false;
         launchStatus = "Голос ещё не запрошен";
@@ -304,21 +305,8 @@ public final class VoiceLaunchService extends AccessibilityService {
             voiceWasVisible = true;
             launchPending = false;
             launchStatus = "Голосовой режим подтверждён";
-            if (automatic && !busy && now >= nextTranscriptAttempt) {
-                AccessibilityNodeInfo focus = ui.button(label -> "toggle focus mode".equalsIgnoreCase(label)
-                        || "переключить режим фокусировки".equalsIgnoreCase(label));
-                if (focus != null) {
-                    android.graphics.Rect bounds = new android.graphics.Rect();
-                    focus.getBoundsInScreen(bounds);
-                    // Vivo shows a large central orb in focus mode and a small orb below the transcript.
-                    if (bounds.width() * 2 > ui.screen.width() && bounds.centerY() < ui.screen.height() * 2 / 3
-                            && ui.valid(this, focus)) {
-                        nextTranscriptAttempt = now + 2500;
-                        if (focus.performAction(AccessibilityNodeInfo.ACTION_CLICK))
-                            return "Открываю расшифровку голосового разговора";
-                    }
-                }
-            }
+            if (restoreTranscript(ui, automatic, busy, now))
+                return lastCheck = "Восстанавливаю расшифровку голосового разговора";
             if (!unavailable && commands.resumeSetup(ui)) return "Отправляю инструкцию Даши";
             if (!automatic) {
                 lastCheck = "Ручной режим · " + commands.poll(ui, busy) + (muted ? " · микрофон выключен" : "");
@@ -330,6 +318,30 @@ public final class VoiceLaunchService extends AccessibilityService {
             ErrorLog.write(this, ui.blocked ? ui.blockReason : state);
         lastCheck = state;
         return state;
+    }
+
+    private boolean restoreTranscript(WindowUi ui, boolean automatic, boolean busy, long now) {
+        AccessibilityNodeInfo focus = ui.button(label -> "toggle focus mode".equalsIgnoreCase(label)
+                || "переключить режим фокусировки".equalsIgnoreCase(label));
+        android.graphics.Rect area = new android.graphics.Rect();
+        if (focus != null) focus.getBoundsInScreen(area);
+        int y = area.centerY() - ui.screen.top;
+        boolean large = area.width() * 2 > ui.screen.width() && y < ui.screen.height() * 2 / 3;
+        boolean small = !area.isEmpty() && area.width() * 2 < ui.screen.width() && y > ui.screen.height() * 2 / 3;
+        boolean history = false;
+        for (AccessibilityNodeInfo node : ui.nodes) {
+            if (node.isScrollable() && !node.isEditable()
+                    || "android.widget.TextView".contentEquals(WindowUi.text(node.getClassName()))
+                    && !WindowUi.text(node.getText()).isEmpty() && !ChargeExchange.chatHint(node.getText())) {
+                history = true;
+                break;
+            }
+        }
+        if (!transcript.toggle(ui.id, now, automatic, busy, commands.setupSent(ui.id), history, large, small)
+                || !ui.valid(this, focus) || !focus.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return false;
+        transcript.clicked(large, now);
+        if (small) ErrorLog.write(this, "В голосовом ChatGPT исчез текст. Восстанавливаю расшифровку.");
+        return true;
     }
 
     private String evaluate(WindowUi ui, AccessibilityNodeInfo start, boolean live, boolean muted,
@@ -381,6 +393,7 @@ public final class VoiceLaunchService extends AccessibilityService {
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
         VoiceAppAction.changed(event.getPackageName());
         CompanionFlow.changed(event.getPackageName());
+        DeepSeekFlow.changed(event.getPackageName());
         if (CompanionFlow.TELEGRAM.equals(String.valueOf(event.getPackageName()))) TelegramCopy.changed();
         if (android.os.Build.VERSION.SDK_INT >= 34) WindowShot.chatChanged();
         if (CHAT.equals(String.valueOf(event.getPackageName()))) {
@@ -397,6 +410,7 @@ public final class VoiceLaunchService extends AccessibilityService {
     }
     void cancelTasks() {
         VoiceAppAction.cancel();
+        DeepSeekFlow.cancel();
         TelegramCopy.cancel();
         ReplyClipboardActivity.cancel();
         if (android.os.Build.VERSION.SDK_INT >= 34) WindowShot.cancel();

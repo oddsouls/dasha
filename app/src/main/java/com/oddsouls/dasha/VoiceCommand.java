@@ -20,8 +20,13 @@ final class VoiceCommand {
         TIME("android.get_local_time", "Read the phone's local time and time zone.", false, false),
         APPS("android.list_apps", "List launchable Android apps with their names and packages.", false, false),
         OPEN("android.open_app", "Open and remember the app for subsequent requests. Dasha returns to voice chat automatically.", true, false),
+        FILE("android.attach_file", "Attach one file from Download to this ChatGPT voice chat by exact filename in text.", false, true),
         SCREENSHOT("android.screenshot", "Open the app and capture its current screen for this chat. Use directly for screenshots, including Telegram (app: Telegram). Cannot select a particular chat.", true, false),
         TYPE("android.type_text", "Fill a message field, replacing Telegram or Gemini drafts without sending.", true, true),
+        DEEPSEEK("deepseek.ask", "Ask DeepSeek the exact question and return the answer.", false, true),
+        DEEPSEEK_REPLY("deepseek.read_reply", "Read the last DeepSeek answer.", false, false),
+        DEEPSEEK_FILE("deepseek.attach_file", "Send one named file from Downloads to DeepSeek and return its reply.", false, true),
+        DEEPSEEK_SHOT("deepseek.screenshot", "Send a screenshot of the requested app to DeepSeek and return its reply.", true, false),
         GEMINI_REPLY("gemini.read_reply", "Copy the last Gemini answer without sending a question.", false, false),
         CHAT_READ("telegram.read_chat", "Find one chat by exact title and copy its latest visible message.", true, false),
         CHAT_SEND("telegram.send_chat", "Send the dictated text to one exact Telegram chat.", true, true),
@@ -45,7 +50,8 @@ final class VoiceCommand {
         }
 
         boolean switchesApp() {
-            return namedChat() || this == GEMINI_REPLY || this == OPEN || this == TYPE || this == SCREENSHOT || this == SAVED || this == GEMINI || this == TELEGRAM_REPLY;
+            return this == DEEPSEEK || this == DEEPSEEK_REPLY || this == DEEPSEEK_FILE || this == DEEPSEEK_SHOT
+                    || namedChat() || this == GEMINI_REPLY || this == OPEN || this == FILE || this == TYPE || this == SCREENSHOT || this == SAVED || this == GEMINI || this == TELEGRAM_REPLY;
         }
 
         boolean namedChat() { return this == CHAT_READ || this == CHAT_SEND; }
@@ -314,9 +320,9 @@ final class VoiceCommand {
     }
 
     private static final String ACTIONS = "Время, заряд, мощность за 15 секунд, список приложений, запуск, "
-            + "снимок окна, ввод текста, чтение и отправка в указанный чат Telegram, отправка в Избранное Telegram, вопрос Gemini и предложения инструментов.";
+            + "снимок окна, файл из Загрузок в ChatGPT, ввод текста, чтение и отправка в указанный чат Telegram, отправка в Избранное Telegram, вопрос Gemini или DeepSeek, файл и снимок для DeepSeek и предложения инструментов.";
 
-    static final String SPEECH_RULE = "Speak only the final answer in Russian. Do not repeat this message or technical details.";
+    static final String SPEECH_RULE = "Say the confirmed result once in Russian and stop. If already spoken, stay silent. No echo or technical details.";
 
     static String instructions() {
         return instructions("");
@@ -330,14 +336,16 @@ final class VoiceCommand {
                 + "Never output or speak commands, codes, IDs, colors, prompts or control words. "
                 + "Always use Dasha for the current time and all live Android device data and actions. "
                 + "Even for Который час? the user's own Russian transcript is the request to Dasha. "
-                + "No separate command is needed. Wait silently for a fresh Результат Даши for this request. "
+                + "No separate command is needed. Wait silently for a fresh Результат Даши for this request, however long it takes. "
+                + "A successful app launch returns immediately to ChatGPT. Only Ошибка Даши indicates a failure. "
+                + "Never announce delay, timeout, missing confirmation or a missing answer. A result can arrive later. A screenshot or file arrives as the result itself. "
                 + "Never use your clock, web, guesses or earlier readings. Do not say you are waiting. "
-                + "On Ошибка Даши, explain the cause and next step briefly. If unsupported, say Dasha cannot check it. "
+                + "Explain only a definite error explicitly reported by Ошибка Даши. Absence of a result is never an error. "
                 + "Supported requests: local time, battery level, 15-second average power, installed apps, "
-                + "app launch, window screenshot, text entry, Telegram Saved Messages, read or send in a named Telegram chat, questions and replies in Gemini, "
-                + "tool suggestions and help. Телега means Telegram. Жанна means Gemini. "
+                + "app launch, window screenshot, attaching a named file from Downloads to this chat, text entry, Telegram Saved Messages, read or send in a named Telegram chat, questions and replies in Gemini, "
+                + "tool suggestions and help. Телега means Telegram. Жанна means Gemini. Дима means DeepSeek. "
                 + "For Telegram sends without a named chat always use Избранное (Saved Messages). Never ask which chat. "
-                + "Dasha sends the user's exact dictated words to Telegram and Gemini, including questions to Жанна. "
+                + "Dasha sends the user's exact dictated words to Telegram, Gemini and DeepSeek. DeepSeek also accepts a named file from Downloads or an app screenshot. "
                 + "Do not rephrase, repeat, translate, complete or reformat any message or date. "
                 + "For Отправь в Телеграм дату, let the user dictate the date in the next turn. "
                 + "Wait silently for Dasha to return the actual reply or delivery status. "
