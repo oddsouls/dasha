@@ -14,6 +14,8 @@ final class VoiceText {
     private static final String DEEP = "(?:deep[ -]?seek|дип[ -]?сик(?:а|е|у)?|дим(?:а|ы|у|е))";
     private static final String GEM = "(?:gemini|джемини|джиминай|джеминай|гемини)";
     private static final int FLAGS = Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE;
+    private static final Pattern EXIT = Pattern.compile(
+            "^дашк?а(?:\\s*[,.:!—–-]\\s*|\\s+)выход[.!?…]*$", FLAGS);
     private static final String CHAT = "(?:(?:в |из )?" + TG + " )?(?:в |из )?чат(?:е|а)? +";
     private static final Pattern CHAT_OPEN = Pattern.compile(
             "^(?:открой|зайди в) (?:в " + TG + " )?чат\\s+(.+?)(?: в " + TG + ")?$", FLAGS);
@@ -127,6 +129,8 @@ final class VoiceText {
 
     static VoiceCommand read(String word, String text, String id) {
         if (text == null || text.length() > 3200) return null;
+        if (EXIT.matcher(text.replace('\u00a0', ' ').replace('\u202f', ' ').trim()).matches())
+            return VoiceCommand.local(id, VoiceCommand.Tool.EXIT, null, null);
         String trimmed = text.trim();
         // Keep the original payload, even when speech recognition inserts line breaks.
         String line = withoutAddress(word, trimmed.replace('\u00a0', ' '));

@@ -20,7 +20,6 @@ public final class MainActivity extends Activity {
     private static final int REQUEST_ASSISTANT_ROLE = 18;
     private TextView status, info;
     private android.widget.EditText personality;
-    private static final String MODE_CHOSEN = "modeChosen";
     private static boolean choosing;
     static boolean choosing() { return choosing; }
 
@@ -44,7 +43,6 @@ public final class MainActivity extends Activity {
         toggle = panel.button("", () -> {
             if (ResidentService.running()) {
                 launch = delegate = false;
-                rememberChoice();
                 ResidentService.stop(this);
             } else {
                 launch = true;
@@ -59,7 +57,7 @@ public final class MainActivity extends Activity {
         panel.button("Предложения инструментов", () -> startActivity(new Intent(this, ToolSuggestionsActivity.class)));
         log = new LogPanel(this, panel);
         launch = state == null ? !MENU.equals(getIntent().getAction()) : state.getBoolean("launch");
-        delegate = state == null ? firstLaunch(launch) : state.getBoolean("delegate");
+        delegate = state == null ? launch : state.getBoolean("delegate");
         settingsOpened = state != null && state.getBoolean("settingsOpened");
         permission = state != null && state.getBoolean("permission");
     }
@@ -69,17 +67,8 @@ public final class MainActivity extends Activity {
         setIntent(intent);
         settingsOpened = false;
         recordAssistantInvocation(intent);
-        launch = !MENU.equals(intent.getAction());
-        delegate = firstLaunch(launch);
+        launch = delegate = !MENU.equals(intent.getAction());
         if (resumed) refresh();
-    }
-
-    private boolean firstLaunch(boolean fromLauncher) {
-        return VoiceControl.initialDelegate(fromLauncher, getPreferences(MODE_PRIVATE).getBoolean(MODE_CHOSEN, false));
-    }
-
-    private void rememberChoice() {
-        getPreferences(MODE_PRIVATE).edit().putBoolean(MODE_CHOSEN, true).apply();
     }
 
     private void chooseDasha() {
@@ -90,7 +79,6 @@ public final class MainActivity extends Activity {
 
     private void chooseUser() {
         delegate = false;
-        rememberChoice();
         ResidentService.takeBack();
         launch = !ResidentService.running();
         refresh();
@@ -263,7 +251,6 @@ public final class MainActivity extends Activity {
         }
         boolean monitoring = ResidentService.start(this, delegate);
         if (monitoring && delegate) {
-            rememberChoice();
             choosing = false;
             finish();
         }

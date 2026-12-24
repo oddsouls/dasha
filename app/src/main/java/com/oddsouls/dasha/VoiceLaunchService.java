@@ -1,6 +1,7 @@
 package com.oddsouls.dasha;
 
 import android.accessibilityservice.AccessibilityService;
+import android.app.ActivityManager;
 import android.app.KeyguardManager;
 import android.content.ComponentName;
 import android.content.Context;
@@ -11,12 +12,14 @@ import android.content.pm.ResolveInfo;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.net.Uri;
+import android.os.Build;
 import android.view.View;
 import android.view.WindowManager;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
+import java.util.function.Consumer;
 
 public final class VoiceLaunchService extends AccessibilityService {
     static final String CHAT = "com.openai.chatgpt";
@@ -26,6 +29,7 @@ public final class VoiceLaunchService extends AccessibilityService {
     private boolean voiceWasVisible;
     private VoicePolicy.Transcript transcript = new VoicePolicy.Transcript();
     private boolean external;
+    private Runnable exitCheck;
     private final Runnable externalTimeout = () -> {
         if (!external || instance != this) return;
         String reason = "Приложение не вернуло результат. Возобновляю голос без повтора действия.";
@@ -207,6 +211,10 @@ public final class VoiceLaunchService extends AccessibilityService {
     }
 
     void reset() {
+        if (exitCheck != null) {
+            ChargeBridge.MAIN.removeCallbacks(exitCheck);
+            exitCheck = null;
+        }
         endExternal();
         pendingMethod = null;
         back.clear();
@@ -216,6 +224,76 @@ public final class VoiceLaunchService extends AccessibilityService {
         voiceWasVisible = false;
         launchPending = false;
         launchStatus = "Голос ещё не запрошен";
+    }
+
+    void exitVoice(int window, Consumer<String> failure) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            failure.accept("Для перехода в сон по команде выхода нужен Android 9 или новее.");
+            return;
+        }
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null || root.getWindowId() != window || !CHAT.contentEquals(WindowUi.text(root.getPackageName()))) {
+            failure.accept("Окно голосового ChatGPT сменилось. Произнесите команду ещё раз в голосовом чате.");
+            return;
+        }
+        WindowUi ui = new WindowUi(root);
+        AccessibilityNodeInfo end = ui.button(VoicePolicy::end);
+        if ((!ui.has(VoicePolicy::active) && !ui.has(VoicePolicy::muted)) || !ui.valid(this, end)) {
+            failure.accept("На экране голосового ChatGPT нет доступной кнопки завершения.");
+            return;
+        }
+        // Suspend recovery before pressing End, including when Dasha owns the screen.
+        beginExternal();
+        if (!end.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+            endExternal();
+            failure.accept("ChatGPT отклонил нажатие кнопки завершения разговора.");
+            return;
+        }
+        long deadline = SystemClock.elapsedRealtime() + 4000;
+        exitCheck = new Runnable() {
+            @Override public void run() {
+                if (exitCheck != this) return;
+                boolean ended = false;
+                try {
+                    AccessibilityNodeInfo current = getRootInActiveWindow();
+                    if (ui.belongs(current)) {
+                        WindowUi next = new WindowUi(current);
+                        ended = !next.blocked && next.voiceStart() != null
+                                && !next.has(VoicePolicy::active) && !next.has(VoicePolicy::muted)
+                                && !next.has(VoicePolicy::end);
+                    }
+                } catch (RuntimeException unavailable) {
+                    fail("Android прервал чтение окна ChatGPT при выходе.");
+                    return;
+                }
+                if (ended) finishExit();
+                else if (SystemClock.elapsedRealtime() < deadline) ChargeBridge.MAIN.postDelayed(this, 100);
+                else fail("После нажатия кнопки завершения ChatGPT не показал обычное окно чата.");
+            }
+
+            private void fail(String reason) {
+                exitCheck = null;
+                endExternal();
+                failure.accept(reason);
+            }
+        };
+        ChargeBridge.MAIN.post(exitCheck);
+    }
+
+    private void finishExit() {
+        ResidentService.stop(this);
+        try {
+            ActivityManager activities = getSystemService(ActivityManager.class);
+            for (ActivityManager.AppTask task : activities.getAppTasks()) task.finishAndRemoveTask();
+        } catch (RuntimeException unavailable) {
+            ErrorLog.write(this, "Android отклонил закрытие окна Даши.");
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && !performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN))
+                ErrorLog.write(this, "Android отклонил переход в спящий режим.");
+        } catch (RuntimeException unavailable) {
+            ErrorLog.write(this, "Android прервал переход в спящий режим.");
+        }
     }
 
     private static boolean openAssistant(Context context) {
@@ -402,6 +480,11 @@ public final class VoiceLaunchService extends AccessibilityService {
         }
         if (android.os.Build.VERSION.SDK_INT >= 34) WindowShot.chatChanged();
         if (CHAT.equals(String.valueOf(event.getPackageName()))) {
+            if (exitCheck != null) {
+                ChargeBridge.MAIN.removeCallbacks(exitCheck);
+                ChargeBridge.MAIN.post(exitCheck);
+                return;
+            }
             if (ChargeBridge.tree != null) ChargeBridge.tree.changed();
             if (recovering()) ResidentService.checkNow();
             else ResidentService.chatChanged();

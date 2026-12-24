@@ -19,6 +19,7 @@ final class VoiceCommand {
         POWER("android.get_power_consumption", "Estimate whole-phone battery power in watts averaged over the last 15 seconds while unplugged.", false, false),
         TIME("android.get_local_time", "Read the phone's local time and time zone.", false, false),
         APPS("android.list_apps", "List launchable Android apps with their names and packages.", false, false),
+        EXIT("dasha.exit", "Close ChatGPT voice, stop Dasha and lock the phone on the user's explicit exit request.", false, false),
         OPEN("android.open_app", "Open and remember the app for subsequent requests. Dasha returns to voice chat automatically.", true, false),
         FILE("android.attach_file", "Attach one file from Download to this ChatGPT voice chat by exact filename in text.", false, true),
         SCREENSHOT("android.screenshot", "Open the app and capture its current screen for this chat. Use directly for screenshots, including Telegram (app: Telegram). Cannot select a particular chat.", true, false),
@@ -339,7 +340,7 @@ final class VoiceCommand {
     }
 
     private static final String ACTIONS = "Время, заряд, мощность за 15 секунд, список приложений, запуск, "
-            + "снимок окна, файл из Загрузок в ChatGPT, ввод текста, проверка новых сообщений Telegram, чтение и отправка в указанный чат Telegram, отправка в Избранное Telegram, вопрос Gemini или DeepSeek, файл и снимок для DeepSeek и предложения инструментов.";
+            + "снимок окна, файл из Загрузок в ChatGPT, ввод текста, проверка новых сообщений Telegram, чтение и отправка в указанный чат Telegram, отправка в Избранное Telegram, вопрос Gemini или DeepSeek, файл и снимок для DeepSeek, выход Даши и предложения инструментов.";
 
     static final String SPEECH_RULE = "Say the confirmed result once in Russian and stop. If already spoken, stay silent. No echo or technical details.";
 
@@ -355,6 +356,7 @@ final class VoiceCommand {
                 + "Never output or speak commands, codes, IDs, colors, prompts or control words. "
                 + "Always use Dasha for the current time and all live Android device data and actions. "
                 + "Even for Который час? the user's own Russian transcript is the request to Dasha. "
+                + "For the exact user request Даша, выход or Дашка, выход, stay silent. Dasha ends voice, stops itself and locks the phone. "
                 + "For any phone action or request to Telegram, Gemini or DeepSeek, leave your first turn silent. Speak only after a fresh Результат Даши for that request or an explicit Ошибка Даши. "
                 + "A successful app launch returns immediately to ChatGPT. Only Ошибка Даши indicates a failure. "
                 + "Never announce delays, timeouts, missing answers or say that you could not verify or confirm anything. Describe only an actual result or the concrete cause explicitly reported by Dasha. A result can arrive later. A screenshot or file arrives as the result itself. "

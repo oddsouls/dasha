@@ -6,10 +6,21 @@ import static org.junit.Assert.*;
 public class VoiceControlTest {
     private final VoiceControl control = new VoiceControl();
 
-    @Test public void delegateByDefaultOnlyOnFirstLaunch() {
-        assertTrue(VoiceControl.initialDelegate(true, false));
-        assertFalse(VoiceControl.initialDelegate(false, false));
-        assertFalse(VoiceControl.initialDelegate(true, true));
+    @Test public void openingDashaAgainRestartsSetupInAnyDisplayMode() {
+        control.delegate();
+        assertTrue(control.beginSession(false));
+        control.delegate();
+        assertTrue(control.beginSession(false));
+        control.takeBack();
+        control.delegate();
+        assertTrue(control.beginSession(false));
+
+        control.setPocket(true);
+        assertTrue(control.beginSession(true));
+        control.delegate();
+        assertTrue(control.pocket());
+        assertFalse(control.delegated());
+        assertTrue(control.beginSession(true));
     }
 
     @Test public void manualReadsOnlyAnAlreadyVisibleVoiceSession() {

@@ -166,7 +166,9 @@ final class VoiceCommands {
             return "Передача инструкции · " + ChargeBridge.lastStatus.split("\n", 2)[0];
         if (running) return "Даша выполняет поручение";
         if (busy && result != null) return "Результат готов · жду свободное поле в исходном голосовом чате";
-        if (busy) return "Голос включён · жду завершения ответа или освобождения поля";
+        String waiting = "Голос включён · жду завершения ответа или освобождения поля";
+        boolean exitWhileGenerating = busy && ui.generating && !ui.blocked && setupSent(ui.id) && id != null;
+        if (busy && !exitWhileGenerating) return waiting;
         if (now < retryAt) return status();
         if (conversation >= 0 && conversation != ui.id) {
             if (result != null) {
@@ -213,6 +215,7 @@ final class VoiceCommands {
         VoiceText.Scan scan = scanCommands(ui);
         receiptSeen |= scan.receiptVisible();
         VoiceCommand command = scan.request(word, id, previousQuestion, receiptSeen);
+        if (exitWhileGenerating && (command == null || command.tool != VoiceCommand.Tool.EXIT)) return waiting;
         if (command == null) {
             if (scan.receiptVisible()) previousQuestion = scan.question();
             if (!lastSkip.equals(scan.reason()) && (scan.reason().startsWith("Несколько")
@@ -253,6 +256,10 @@ final class VoiceCommands {
             return;
         }
         switch (command.tool) {
+            case EXIT:
+                running = true;
+                service.exitVoice(window, reason -> complete(command, reason, false));
+                break;
             case BATTERY:
                 BatteryManager battery = service.getSystemService(BatteryManager.class);
                 int percent = battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);

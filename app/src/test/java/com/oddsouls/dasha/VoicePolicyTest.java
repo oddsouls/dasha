@@ -87,4 +87,12 @@ public class VoicePolicyTest {
         assertTrue(VoicePolicy.attachment("Удалить файл"));
         assertFalse(VoicePolicy.attachment("Attachment"));
     }
+
+    @Test public void exitSelectsTheVoiceEndLabel() {
+        assertTrue(VoicePolicy.end("End"));
+        assertTrue(VoicePolicy.end("Завершить голосовой разговор"));
+        assertFalse(VoicePolicy.end("Stop generating"));
+        assertFalse(VoicePolicy.end("Start a voice conversation"));
+        assertFalse(VoicePolicy.end("Turn microphone off"));
+    }
 }

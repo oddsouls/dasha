@@ -28,6 +28,18 @@ public class VoiceCommandTest {
 
     private VoiceCommand spoken(String s) { return VoiceText.read("Даша", s, ID); }
 
+    @Test public void exitRequiresAnExactAddressedRequest() {
+        assertEquals(VoiceCommand.Tool.EXIT, spoken("Даша выход").tool);
+        assertEquals(VoiceCommand.Tool.EXIT, spoken("Дашка, выход!").tool);
+        assertEquals(VoiceCommand.Tool.EXIT, spoken("ДАШКА:\u202fВЫХОД.").tool);
+        assertNull(spoken("Выход"));
+        assertNull(spoken("Как сказать Даша выход?"));
+        assertNull(spoken("Даша выход из Telegram"));
+        VoiceCommand telegram = spoken("Отправь в телегу текст Даша выход");
+        assertEquals(VoiceCommand.Tool.SAVED, telegram.tool);
+        assertEquals("Даша выход", telegram.text);
+    }
+
     @Test public void personalityPrecedesToolsAndCanBeCleared() {
         String style = "Приветствуй меня по имени.\nГовори с юмором.";
         String setup = VoiceCommand.instructions(style);

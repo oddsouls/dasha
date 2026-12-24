@@ -59,6 +59,15 @@ final class VoicePolicy {
                 || "включить микрофон".equalsIgnoreCase(s);
     }
 
+    static boolean end(String s) {
+        switch (s.trim().toLowerCase(Locale.ROOT)) {
+            case "end": case "end voice conversation": case "end conversation":
+            case "завершить": case "завершить голосовой разговор": case "завершить разговор":
+                return true;
+            default: return false;
+        }
+    }
+
     static boolean attachment(String s) {
         String label = s.trim().toLowerCase(Locale.ROOT);
         return label.equals("remove") || label.equals("удалить")

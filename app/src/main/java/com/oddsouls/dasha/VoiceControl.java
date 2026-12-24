@@ -20,13 +20,8 @@ final class VoiceControl {
         return automatic ? Check.RECOVER : Check.IDLE;
     }
 
-    static boolean initialDelegate(boolean launch, boolean alreadyChosen) {
-        return launch && !alreadyChosen;
-    }
-
     void delegate() {
-        if (pocket || delegated) return;
-        delegated = true;
+        if (!pocket) delegated = true;
         needsSetup = true;
     }
 
