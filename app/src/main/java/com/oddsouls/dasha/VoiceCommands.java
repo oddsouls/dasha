@@ -92,7 +92,11 @@ final class VoiceCommands {
             node.getBoundsInScreen(bounds);
             if (bounds.isEmpty() || bounds.bottom <= screen.top || bounds.top >= screen.bottom) continue;
             int left = (bounds.left - screen.left) * 100 / width;
-            if (left < 18) continue;
+            if (left < 18) {
+                if ("android.widget.TextView".contentEquals(WindowUi.text(node.getClassName())))
+                    scan.observe(value.toString().replace('\u00a0', ' ').trim(), left, bounds.top, node.hashCode());
+                continue;
+            }
             int right = (bounds.right - screen.left) * 100 / width;
             int top = bounds.top;
             boolean frame = false;
@@ -159,7 +163,7 @@ final class VoiceCommands {
         receiptSeen |= scan.receiptVisible();
         VoiceCommand command = scan.request(word, id, previousQuestion, receiptSeen);
         if (command == null) {
-            if (scan.receiptVisible()) previousQuestion = scan.question();
+            if (scan.receiptVisible() && !scan.waitingForZhanna()) previousQuestion = scan.question();
             if (!lastSkip.equals(scan.reason()) && (scan.reason().startsWith("Несколько")
                     || scan.reason().startsWith("Не подтверждено") || scan.reason().startsWith("Видимая")))
                 ErrorLog.write(service, scan.reason());

@@ -28,6 +28,18 @@ public class VoiceCommandTest {
 
     private VoiceCommand spoken(String s) { return VoiceText.read("Даша", s, ID); }
 
+    @Test public void deviceQuestionsUseFreshDashaReadings() {
+        String setup = VoiceCommand.instructions();
+        assertTrue(setup.contains("Dasha for the current time and all live Android device data"));
+        assertTrue(setup.contains("fresh Результат Даши"));
+        assertTrue(setup.contains("Ошибка Даши"));
+        assertEquals(VoiceCommand.Tool.TIME, spoken("Узнай у Даши, который час?").tool);
+        assertEquals(VoiceCommand.Tool.BATTERY, spoken("Запроси заряд через Дашу").tool);
+        assertEquals(VoiceCommand.Tool.POWER, spoken("Проверь через Дашу потребление телефона").tool);
+        assertEquals(VoiceCommand.Tool.APPS, spoken("Список приложений у Даши").tool);
+        assertNull(spoken("Узнай у Даши, отправь в телегу текст тест"));
+    }
+
     @Test public void userTranscriptRequiresNoServiceLine() {
         assertEquals(VoiceCommand.Tool.TIME, spoken("Который час на телефоне?").tool);
         assertEquals(VoiceCommand.Tool.TIME, spoken("Даша, сколько сейчас времени?").tool);
@@ -130,5 +142,63 @@ public class VoiceCommandTest {
         assertTrue(Order.searchTitle("Семья","Семья, 3 участника"));
         assertTrue(Order.otherResults("Global search"));
         assertTrue(Order.otherResults("Сообщения"));
+    }
+
+    @Test public void speechRepairsAreLimitedToTime() {
+        assertEquals(VoiceCommand.Tool.TIME, spoken("Дашка , какой который час ? Дашка, ты тут").tool);
+        assertEquals(VoiceCommand.Tool.TIME, spoken("Дашка , какой который час ?\nДашка, ты тут").tool);
+        assertEquals(VoiceCommand.Tool.TIME, spoken("Дашка, скажи, который сейчас час?").tool);
+        assertNull(spoken("Не говори, который час? Дашка, ты тут"));
+        assertNull(spoken("Отправь в телегу текст Здравствуйте\nДашка, ты тут"));
+    }
+
+    @Test public void telegaUsesSavedUnlessChatIsNamed() {
+        VoiceCommand c = spoken("Дашка, отправь в телегу текст Купить молоко");
+        assertEquals(VoiceCommand.Tool.SAVED, c.tool);
+        assertEquals("Купить молоко", c.text);
+        assertEquals("Буду в семь.", spoken("Отправь в телегу: Буду в семь.").text);
+        c = spoken("Отправь в телегу в чат Семья текст Скоро буду");
+        assertEquals(VoiceCommand.Tool.CHAT_SEND, c.tool);
+        assertEquals("Семья", c.app);
+        assertEquals("Скоро буду", c.text);
+        assertEquals(VoiceCommand.Tool.TELEGRAM_REPLY, spoken("Прочитай из телеги").tool);
+        assertEquals("Семья", spoken("Прочитай последнее сообщение в чате Семья в телеге").app);
+        assertEquals(VoiceCommand.Tool.TELEGRAM_REPLY, spoken("Прочитай последнее сообщение из телеги").tool);
+        assertEquals("Telegram", spoken("Открой телегу.").app);
+        assertNull(spoken("Отправь в телегу в чат Семья"));
+        assertNull(spoken("Отправь в телегу"));
+        assertNull(spoken("Не отправляй в телегу пробу"));
+    }
+
+    @Test public void zhannaReceivesOnlyChatGptsQuestion() {
+        VoiceText.Scan scan = new VoiceText.Scan();
+        scan.observe("Ты просишь Дашу передать Жанне твой вопрос про новости, а потом просишь Дашу дать ответ Жанны", 30,440,3);
+        scan.observe("Поняла, сейчас разберусь с этим порядком.", 6,665,4);
+        assertNull(scan.request("Даша",ID,0,true));
+        assertTrue(scan.waitingForZhanna());
+        scan.observe("Поняла: Даша, передай Жанне мой вопрос: какие сегодня главные новости? А когда она ответит, передай мне ответ.",6,805,6);
+        VoiceCommand request = scan.request("Даша",ID,0,true);
+        assertEquals(VoiceCommand.Tool.GEMINI, request.tool);
+        assertEquals("какие сегодня главные новости?", request.text);
+        assertNull(scan.request("Даша",ID,scan.question(),true));
+        assertEquals(VoiceCommand.Tool.GEMINI_REPLY,spoken("Прочитай ответ Жанны").tool);
+    }
+
+    @Test public void assistantCannotStartAnActionAloneOrUseAStaleQuestion() {
+        VoiceText.Scan scan = new VoiceText.Scan();
+        scan.observe("Жанна, какой прогноз?",6,150,1);
+        assertNull(scan.request("Даша",ID,0,true));
+        scan.observe("Дашка, спроси у Жанны про погоду",30,310,2);
+        assertNull(scan.request("Даша",ID,0,true));
+        scan.observe("Открой Telegram",6,500,3);
+        assertNull(scan.request("Даша",ID,0,true));
+        scan.observe("Жанна, какая погода",6,600,4);
+        assertNull(scan.request("Даша",ID,0,true));
+        scan.observe("Жанна, какая погода в Москве?",6,600,4);
+        assertNull(scan.request("Даша",ID,0,false));
+        assertEquals("какая погода в Москве?",scan.request("Даша",ID,0,true).text);
+        scan.observe("Не спрашивай Жанну",30,710,5);
+        scan.observe("Жанна, открой Telegram?",6,790,6);
+        assertNull(scan.request("Даша",ID,0,true));
     }
 }
